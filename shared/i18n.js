@@ -14,7 +14,7 @@
   }
 
   function localize(scope = document) {
-    const selectors = ["data-i18n", "data-i18n-placeholder", "data-i18n-title", "data-i18n-aria-label"];
+    const selectors = ["data-i18n", "data-i18n-placeholder", "data-i18n-title", "data-i18n-tooltip", "data-i18n-aria-label"];
     const nodes = scope.querySelectorAll(selectors.map((name) => `[${name}]`).join(","));
     for (const node of nodes) {
       const textKey = node.dataset.i18n;
@@ -23,6 +23,8 @@
       if (placeholderKey) node.placeholder = get(placeholderKey, null, node.placeholder);
       const titleKey = node.dataset.i18nTitle;
       if (titleKey) node.title = get(titleKey, null, node.title);
+      const tooltipKey = node.dataset.i18nTooltip;
+      if (tooltipKey) node.dataset.tooltip = get(tooltipKey, null, node.dataset.tooltip);
       const ariaKey = node.dataset.i18nAriaLabel;
       if (ariaKey) node.setAttribute("aria-label", get(ariaKey, null, node.getAttribute("aria-label")));
     }

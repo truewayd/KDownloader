@@ -69,6 +69,9 @@
   }
 
   KDComponents.prepareDecorativeIcons();
+  if (globalThis.document?.body && globalThis.document?.defaultView) {
+    KDComponents.installTooltips();
+  }
 
   globalThis.KDUI = Object.freeze({
     sendMessage,
@@ -79,6 +82,9 @@
     setIconButton: KDComponents.setIconButton,
     setSegmentedValue: KDComponents.setSegmentedValue,
     setBusyState: KDComponents.setBusyState,
+    installTooltips: KDComponents.installTooltips,
     prepareDecorativeIcons: KDComponents.prepareDecorativeIcons,
+    prepareNotices: KDComponents.prepareNotices,
+    setPageLoading: KDComponents.setPageLoading,
   });
 })();

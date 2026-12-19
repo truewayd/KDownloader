@@ -10,6 +10,8 @@
   const manualActionControls = new WeakMap();
   const linksDialogControllers = new WeakMap();
   const tooltipControllers = new WeakMap();
+  const pendingActionStyleAudits = new Map();
+  let actionStyleAuditFrame = 0;
   let confirmDialogSequence = 0;
   const HTMLElementBase = globalThis.HTMLElement || class {};
 
@@ -29,7 +31,7 @@
       --kd-content-success-text: #d4ebd0;
       --kd-content-warning: #d19a5b;
       --kd-content-warning-hover: #b87c3d;
-      --kd-content-warning-text: #151a1a;
+      --kd-content-warning-text: #202020;
       --kd-content-error: #ad5047;
       --kd-content-error-hover: #b65349;
       --kd-content-error-text: #f2c6c1;
@@ -71,16 +73,17 @@
       text-align: center;
       text-decoration: none;
       white-space: nowrap;
+      -webkit-user-select: none;
+      user-select: none;
       appearance: none;
       transition:
-        background-color 140ms ease,
-        border-color 140ms ease,
-        box-shadow 140ms ease,
-        transform 80ms ease;
+        background-color 140ms cubic-bezier(.25, .8, .25, 1),
+        border-color 140ms cubic-bezier(.25, .8, .25, 1),
+        box-shadow 140ms cubic-bezier(.25, .8, .25, 1),
+        transform 80ms cubic-bezier(.25, .8, .25, 1);
     }
 
     button:hover:not(:disabled) {
-      border-color: var(--kd-content-accent-hover);
       background: var(--kd-content-accent-hover);
     }
 
@@ -95,6 +98,7 @@
     button:disabled {
       cursor: not-allowed;
       opacity: 0.58;
+      transform: none;
     }
 
     button[aria-busy="true"],
@@ -115,9 +119,8 @@
     }
 
     :host([data-status="SUCCESS"]) button {
-      border-color: var(--kd-content-success);
       background: var(--kd-content-success);
-      color: #fff;
+      color: var(--kd-content-accent-text);
     }
 
     :host([data-status="SUCCESS"]) button:hover:not(:disabled) {
@@ -125,7 +128,6 @@
     }
 
     :host([data-status="PARTIAL"]) button {
-      border-color: var(--kd-content-warning);
       background: var(--kd-content-warning);
       color: var(--kd-content-warning-text);
     }
@@ -135,9 +137,8 @@
     }
 
     :host([data-status="ERROR"]) button {
-      border-color: var(--kd-content-error);
       background: var(--kd-content-error);
-      color: #fff;
+      color: var(--kd-content-accent-text);
     }
 
     :host([data-status="ERROR"]) button:hover:not(:disabled) {
@@ -145,7 +146,6 @@
     }
 
     :host(.kd-watch-button[data-watched="true"]) button {
-      border-color: var(--kd-content-border);
       background: var(--kd-content-surface-raised);
       color: var(--kd-content-text);
     }
@@ -155,7 +155,7 @@
       position: absolute;
       right: 8px;
       bottom: 8px;
-      z-index: 10;
+      z-index: 20;
       display: inline-flex;
       width: 40px;
       height: 40px;
@@ -166,7 +166,7 @@
       width: 100%;
       height: 100%;
       min-height: 0;
-      border-color: var(--kd-content-border);
+      border: 1px solid var(--kd-content-border);
       border-radius: 50%;
       padding: 0;
       background: var(--kd-content-surface);
@@ -174,10 +174,11 @@
       color: var(--kd-content-text);
       box-shadow: var(--kd-content-shadow);
       font-size: 18px;
-      font-weight: 750;
+      font-weight: 600;
+      -webkit-user-select: none;
       user-select: none;
-      -webkit-backdrop-filter: blur(12px) saturate(150%);
-      backdrop-filter: blur(12px) saturate(150%);
+      -webkit-backdrop-filter: blur(8px) saturate(135%);
+      backdrop-filter: blur(8px) saturate(135%);
     }
 
     :host([variant="creator"]) button:hover:not(:disabled),
@@ -204,13 +205,16 @@
       color: var(--kd-content-error-text);
     }
 
-    :host([variant="creator"][data-status="SCANNING"]),
-    :host([variant="creator"][data-status="SENDING"]) {
-      animation: kd-component-spin 1s linear infinite;
+    :host([variant="creator"][data-status="SCANNING"]) button,
+    :host([variant="creator"][data-status="SENDING"]) button {
+      font-size: 0;
     }
 
     :host([variant="creator"][data-status="SCANNING"]) button::before,
-    :host([variant="creator"][data-status="SENDING"]) button::before { content: none; }
+    :host([variant="creator"][data-status="SENDING"]) button::before {
+      width: 16px;
+      height: 16px;
+    }
 
     :host([variant="flag"]) {
       width: 36px;
@@ -221,16 +225,16 @@
       content: "";
       width: 12px;
       height: 12px;
-      border: 2px solid color-mix(in srgb, #5f8d55 78%, #fff);
+      border: 2px solid color-mix(in srgb, var(--kd-content-success) 78%, var(--kd-content-accent-text));
       border-radius: 50%;
-      background: #5f8d55;
-      box-shadow: 0 0 0 2px color-mix(in srgb, #5f8d55 18%, transparent);
+      background: var(--kd-content-success);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--kd-content-success) 18%, transparent);
     }
 
     :host([variant="flag"][data-flag="true"]) button::before {
-      border-color: color-mix(in srgb, #c95f52 78%, #fff);
-      background: #c95f52;
-      box-shadow: 0 0 0 2px color-mix(in srgb, #c95f52 18%, transparent);
+      border-color: color-mix(in srgb, var(--kd-content-error) 78%, var(--kd-content-accent-text));
+      background: var(--kd-content-error);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--kd-content-error) 18%, transparent);
     }
 
     :host(.kd-coomerfans-post-button) { width: fit-content; margin-top: 8px; }
@@ -255,19 +259,27 @@
         --kd-content-error: #b0453a;
         --kd-content-error-hover: #96372f;
         --kd-content-error-text: #8b3326;
-        --kd-content-shadow: 0 8px 24px rgba(35, 60, 60, 0.18);
+        --kd-content-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
       }
     }
 
     @media (forced-colors: active) {
       button { border: 1px solid ButtonText; }
+      :host([variant="flag"]) button::before {
+        forced-color-adjust: none;
+        border-color: ButtonText;
+        background: Canvas;
+        box-shadow: none;
+      }
+      :host([variant="flag"][data-flag="true"]) button::before {
+        border-color: Highlight;
+        background: Highlight;
+      }
     }
     @media (prefers-reduced-motion: reduce) {
       button { transition-duration: 1ms !important; }
       :host([data-status="SCANNING"]) button::before,
-      :host([data-status="SENDING"]) button::before,
-      :host([variant="creator"][data-status="SCANNING"]),
-      :host([variant="creator"][data-status="SENDING"]) {
+      :host([data-status="SENDING"]) button::before {
         animation-duration: 1ms !important;
         animation-iteration-count: 1 !important;
       }
@@ -280,11 +292,13 @@
     :host {
       --kd-content-surface: #2b2b2b;
       --kd-content-surface-raised: #353535;
-      --kd-content-border: rgb(255 255 255 / 20%);
+      --kd-content-border: rgb(255 255 255 / 9%);
+      --kd-content-border-strong: rgb(255 255 255 / 20%);
       --kd-content-text: #f5f5f5;
       --kd-content-muted: #bcbcbc;
       --kd-content-link: #8eb2b2;
       --kd-content-focus: #79a8a8;
+      --kd-content-shadow: 0 4px 16px rgb(0 0 0 / 14%);
       position: fixed;
       inset: 0;
       z-index: 2147483647;
@@ -300,10 +314,10 @@
       align-items: center;
       justify-content: center;
       padding: 16px;
-      background: rgba(0, 0, 0, 0.72);
+      background: rgba(0, 0, 0, 0.48);
       -webkit-backdrop-filter: blur(4px);
       backdrop-filter: blur(4px);
-      animation: kd-links-overlay-in 180ms ease-out;
+      animation: kd-links-overlay-in 180ms cubic-bezier(.25, .8, .25, 1);
     }
 
     .dialog {
@@ -311,13 +325,15 @@
       width: min(640px, 100%);
       max-height: min(80vh, 720px);
       overflow-y: auto;
+      scrollbar-color: var(--kd-content-border-strong) transparent;
+      scrollbar-width: thin;
       border: 1px solid var(--kd-content-border);
       border-radius: 16px;
       padding: 24px;
       background: var(--kd-content-surface);
       color: var(--kd-content-text);
-      box-shadow: 0 4px 16px rgb(0 0 0 / 14%);
-      animation: kd-links-dialog-in 180ms ease-out;
+      box-shadow: var(--kd-content-shadow);
+      animation: kd-links-dialog-in 180ms cubic-bezier(.25, .8, .25, 1);
     }
 
     .dialog { -webkit-user-select: none; user-select: none; }
@@ -331,26 +347,47 @@
     a:hover { text-decoration: underline; }
     a:focus-visible,
     button:focus-visible { outline: 2px solid var(--kd-content-focus); outline-offset: 2px; }
-    button { width: 100%; min-height: 36px; border: 0; border-radius: 12px; padding: 8px 12px; background: #487a7a; color: #fff; cursor: pointer; font: inherit; font-size: 13px; font-weight: 500; }
-    button:hover { border-color: #3c6868; background: #3c6868; }
+    button {
+      width: 100%;
+      min-height: 36px;
+      border: 0;
+      border-radius: 12px;
+      padding: 8px 12px;
+      background: #487a7a;
+      color: #ffffff;
+      cursor: pointer;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      transition: background-color 140ms cubic-bezier(.25, .8, .25, 1), transform 80ms cubic-bezier(.25, .8, .25, 1);
+    }
+    button:hover { background: #3c6868; }
+    button:active { transform: translateY(1px); }
     .dialog::-webkit-scrollbar { width: 8px; }
     .dialog::-webkit-scrollbar-track { border-radius: 4px; background: color-mix(in srgb, var(--kd-content-surface-raised) 45%, transparent); }
-    .dialog::-webkit-scrollbar-thumb { border-radius: 4px; background: var(--kd-content-border); }
+    .dialog::-webkit-scrollbar-thumb { border-radius: 4px; background: var(--kd-content-border-strong); }
 
     @media (prefers-color-scheme: light) {
       :host {
         --kd-content-surface: #ffffff;
         --kd-content-surface-raised: #f5f5f5;
-        --kd-content-border: rgb(0 0 0 / 20%);
+        --kd-content-border: rgb(0 0 0 / 8%);
+        --kd-content-border-strong: rgb(0 0 0 / 20%);
         --kd-content-text: #202020;
         --kd-content-muted: #606060;
         --kd-content-link: #3c6868;
         --kd-content-focus: #487a7a;
+        --kd-content-shadow: 0 4px 16px rgb(0 0 0 / 8%);
       }
     }
 
     @media (max-width: 480px) { .dialog { padding: 16px; } }
-    @media (forced-colors: active) { button { border: 1px solid ButtonText; } }
+    @media (forced-colors: active) {
+      .dialog { border: 1px solid CanvasText; background: Canvas; color: CanvasText; }
+      li { border: 1px solid CanvasText; background: Canvas; }
+      a { color: LinkText; }
+      button { border: 1px solid ButtonText; }
+    }
     @media (prefers-reduced-motion: reduce) {
       .overlay,
       .dialog { animation-duration: 1ms !important; animation-iteration-count: 1 !important; }
@@ -394,18 +431,23 @@
 
     if (manualActionControls.get(element) === control) return control;
     manualActionControls.set(element, control);
+    const nativeGetAttribute = element.getAttribute.bind(element);
     const nativeSetAttribute = element.setAttribute.bind(element);
     const nativeRemoveAttribute = element.removeAttribute.bind(element);
     const nativeToggleAttribute = element.toggleAttribute.bind(element);
     const syncAttribute = (name) => {
-      const value = element.getAttribute(name);
+      const value = nativeGetAttribute(name);
       if (name === "disabled") {
         control.disabled = value !== null;
       } else if (name === "type") {
         control.type = value || "button";
-      } else if (name === "title" || name.startsWith("aria-")) {
+      } else if (name === "title") {
         if (value === null) control.removeAttribute(name);
         else control.setAttribute(name, value);
+      } else if (name.startsWith("aria-")) {
+        if (value === null) control.removeAttribute(name);
+        else control.setAttribute(name, value);
+        if (name !== "aria-busy") nativeRemoveAttribute(name);
       }
     };
 
@@ -447,18 +489,38 @@
         configurable: true,
         value: () => control.click(),
       },
+      getAttribute: {
+        configurable: true,
+        value: (name) => {
+          const normalizedName = String(name);
+          if (normalizedName.startsWith("aria-")) return control.getAttribute(normalizedName);
+          return nativeGetAttribute(normalizedName);
+        },
+      },
       setAttribute: {
         configurable: true,
         value: (name, value) => {
-          nativeSetAttribute(name, value);
-          syncAttribute(String(name));
+          const normalizedName = String(name);
+          if (normalizedName.startsWith("aria-")) {
+            control.setAttribute(normalizedName, String(value));
+            if (normalizedName === "aria-busy") nativeSetAttribute(normalizedName, value);
+            return;
+          }
+          nativeSetAttribute(normalizedName, value);
+          syncAttribute(normalizedName);
         },
       },
       removeAttribute: {
         configurable: true,
         value: (name) => {
-          nativeRemoveAttribute(name);
-          syncAttribute(String(name));
+          const normalizedName = String(name);
+          if (normalizedName.startsWith("aria-")) {
+            control.removeAttribute(normalizedName);
+            if (normalizedName === "aria-busy") nativeRemoveAttribute(normalizedName);
+            return;
+          }
+          nativeRemoveAttribute(normalizedName);
+          syncAttribute(normalizedName);
         },
       },
       toggleAttribute: {
@@ -627,15 +689,18 @@
     return controller;
   }
 
-  function scheduleActionStyleAudit(element, control) {
-    if (typeof requestAnimationFrame !== "function") return;
-    requestAnimationFrame(() => {
-      if (!element.isConnected || !control?.isConnected) return;
+  function flushActionStyleAudits() {
+    actionStyleAuditFrame = 0;
+    const batch = Array.from(pendingActionStyleAudits.entries());
+    pendingActionStyleAudits.clear();
+    const needsFallback = [];
+    for (const [element, control] of batch) {
+      if (!element.isConnected || !control?.isConnected) continue;
       let style;
       try {
         style = getComputedStyle(control);
       } catch (error) {
-        return;
+        continue;
       }
       const backgroundMissing = style.backgroundColor === "rgba(0, 0, 0, 0)"
         || style.backgroundColor === "transparent";
@@ -648,16 +713,25 @@
       const overlayStylesReady = variant !== "creator" && variant !== "flag"
         ? true
         : style.borderRadius === "50%" && !backgroundMissing;
-      if (baseStylesReady && overlayStylesReady) {
-        return;
-      }
+      if (baseStylesReady && overlayStylesReady) continue;
+      needsFallback.push(element);
+    }
+    for (const element of needsFallback) {
       const root = element.shadowRoot;
-      if (!root || root.querySelector("style[data-kd-action-fallback]")) return;
+      if (!root || root.querySelector("style[data-kd-action-fallback]")) continue;
       const fallback = (element.ownerDocument || document).createElement("style");
       fallback.setAttribute("data-kd-action-fallback", "true");
       fallback.textContent = CONTENT_COMPONENT_STYLES;
       root.prepend(fallback);
-    });
+    }
+  }
+
+  function scheduleActionStyleAudit(element, control) {
+    if (typeof requestAnimationFrame !== "function" || !element || !control) return;
+    pendingActionStyleAudits.set(element, control);
+    if (!actionStyleAuditFrame) {
+      actionStyleAuditFrame = requestAnimationFrame(flushActionStyleAudits);
+    }
   }
 
   class KDActionElement extends HTMLElementBase {
@@ -956,8 +1030,10 @@
     use.setAttributeNS("http://www.w3.org/1999/xlink", "href", href);
     if (!use.parentNode) svg.appendChild(use);
     const labelElement = button.querySelector("span") || document.createElement("span");
-    labelElement.textContent = label;
-    button.replaceChildren(svg, labelElement);
+    if (labelElement.textContent !== label) labelElement.textContent = label;
+    if (button.childNodes.length !== 2 || button.firstChild !== svg || button.lastChild !== labelElement) {
+      button.replaceChildren(svg, labelElement);
+    }
   }
 
   function setSegmentedValue(buttons, value, attribute = "data-value") {
@@ -1045,13 +1121,16 @@
       tip.hidden = false;
       if (tip.showPopover && !tip.matches(":popover-open")) tip.showPopover();
       const ids = new Set((anchor.getAttribute("aria-describedby") || "").split(/\s+/).filter(Boolean));
-      ids.add(tip.id);
-      anchor.setAttribute("aria-describedby", [...ids].join(" "));
+      if (!ids.has(tip.id)) {
+        ids.add(tip.id);
+        anchor.setAttribute("aria-describedby", [...ids].join(" "));
+      }
       const box = anchor.getBoundingClientRect(), bounds = tip.getBoundingClientRect();
       const width = ownerDocument.documentElement.clientWidth, height = ownerDocument.documentElement.clientHeight;
       const gap = 8, edge = 8;
       // Native caption controls can clip the WebView even above its top layer.
       const inset = parseFloat(view.getComputedStyle(ownerDocument.documentElement).getPropertyValue("--kd-tooltip-safe-top")) || 0;
+      const radius = parseFloat(view.getComputedStyle(tip).borderTopLeftRadius) || 0;
       const topEdge = Math.min(height - edge, Math.max(0, inset) + edge);
       let left = box.left + (box.width - bounds.width) / 2;
       let top = box.top - bounds.height - gap;
@@ -1060,12 +1139,13 @@
         top = box.top + (box.height - bounds.height) / 2;
         if (left + bounds.width > width - edge) left = box.left - bounds.width - gap;
       } else if (top < topEdge) top = box.bottom + gap;
-      tip.style.left = `${Math.max(edge, Math.min(left, width - bounds.width - edge))}px`;
-      tip.style.top = `${Math.max(topEdge, Math.min(top, height - bounds.height - edge))}px`;
-      const placed = tip.getBoundingClientRect();
-      const layout = { left: placed.left, top: placed.top, width: placed.width, height: placed.height,
-        radius: parseFloat(view.getComputedStyle(tip).borderTopLeftRadius) || 0,
-        viewportWidth: width, viewportHeight: height };
+      const placedLeft = Math.max(edge, Math.min(left, width - bounds.width - edge));
+      const placedTop = Math.max(topEdge, Math.min(top, height - bounds.height - edge));
+      const nextLeft = `${placedLeft}px`, nextTop = `${placedTop}px`;
+      if (tip.style.left !== nextLeft) tip.style.left = nextLeft;
+      if (tip.style.top !== nextTop) tip.style.top = nextTop;
+      const layout = { left: placedLeft, top: placedTop, width: bounds.width, height: bounds.height,
+        radius, viewportWidth: width, viewportHeight: height };
       const key = JSON.stringify(layout);
       if (key === layoutKey) return;
       layoutKey = key;
@@ -1103,7 +1183,10 @@
     const visibility = () => { if (ownerDocument.hidden) hide(); };
     // Progress bursts may produce many observer deliveries before one paint.
     const observer = new view.MutationObserver(records => {
-      if (!anchor || tip.hidden || layoutFrame || records.every(record => tip.contains(record.target))) return;
+      if (!anchor || tip.hidden || layoutFrame) return;
+      const relevant = records.some(record => !tip.contains(record.target)
+        && (record.type !== "attributes" || record.attributeName === "hidden" || record.target === anchor));
+      if (!relevant) return;
       layoutFrame = view.requestAnimationFrame(() => {
         layoutFrame = 0;
         if (anchor && !tip.hidden) render();
@@ -1183,18 +1266,19 @@
 
   // A pointer-only surface. The original control keeps its identity and keyboard focus.
   function createDragFeedback(source, icon, kind = "sort") {
-    const document = source.ownerDocument;
-    const view = document.defaultView;
-    const hint = document.createElement("div");
+    const doc = source.ownerDocument;
+    const view = doc.defaultView;
+    const hint = doc.createElement("div");
     hint.className = "pointer-drag-hint";
     hint.setAttribute("aria-hidden", "true");
     hint.setAttribute("data-i18n-ignore", "");
     hint.inert = true;
-    const text = document.createElement("span");
+    const text = doc.createElement("span");
     if (icon) hint.append(icon.cloneNode(true));
     hint.append(text);
     source.dataset.dragKind = kind;
-    document.body.append(hint);
+    doc.body.dataset.dragKind = kind;
+    doc.body.append(hint);
     let target, width, height;
     return {
       move(label, x, y) {
@@ -1218,6 +1302,7 @@
       remove() {
         target?.removeAttribute("data-drop-edge");
         source.removeAttribute("data-drag-kind");
+        if (doc.body.dataset.dragKind === kind) doc.body.removeAttribute("data-drag-kind");
         hint.remove();
       },
     };
