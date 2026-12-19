@@ -80,6 +80,13 @@ type ManagerConfig struct {
 	EngineExit       func(*Manager, error)
 }
 
+const (
+	requestKindUnknown uint8 = iota
+	requestKindHTTP
+	requestKindBitTorrent
+	requestKindInvalid
+)
+
 type Task struct {
 	UpdateDownload  bool              `json:"updateDownload,omitempty"`
 	ID              int64             `json:"id"`
@@ -118,6 +125,36 @@ type Task struct {
 	overviewSpeed            int64
 	listKey                  taskListKey
 	headSize                 *int64
+	requestKind              uint8
+	requestKindJSON          string
+	errorProbeGID            string
+	errorProbeTotal          string
+}
+
+func classifyRequestJSON(raw string) uint8 {
+	if raw == "" {
+		return requestKindInvalid
+	}
+	var identity requestIdentity
+	if json.Unmarshal([]byte(raw), &identity) != nil {
+		return requestKindInvalid
+	}
+	if identity.BitTorrent != nil {
+		return requestKindBitTorrent
+	}
+	return requestKindHTTP
+}
+
+func (t *Task) cacheRequestKind() {
+	t.requestKindJSON = t.RequestJSON
+	t.requestKind = classifyRequestJSON(t.RequestJSON)
+}
+
+func (t *Task) readRequestKind() uint8 {
+	if t.requestKind != requestKindUnknown && t.requestKindJSON == t.RequestJSON {
+		return t.requestKind
+	}
+	return classifyRequestJSON(t.RequestJSON)
 }
 
 // TaskSnapshot contains only fields needed by the web UI. Request headers and
@@ -383,6 +420,9 @@ func NewManagerWithConfig(aria2Path, defaultDir, databasePath string, config Man
 		store.Close()
 		return nil, err
 	}
+	if fileGroups.Icons == nil {
+		fileGroups.Icons = fileGroupIcons
+	}
 	if err := downloadRules.reconcileProjectFilter(fileGroups.Groups); err != nil {
 		store.Close()
 		return nil, err
@@ -443,6 +483,7 @@ func NewManagerWithConfig(aria2Path, defaultDir, databasePath string, config Man
 		if task.Revision <= 0 {
 			task.Revision = task.ID
 		}
+		task.cacheRequestKind()
 		m.tasks[task.ID] = task
 		m.indexTaskOverviewLocked(task)
 		m.fingerprints[task.Fingerprint] = task.ID
@@ -943,7 +984,7 @@ func (m *Manager) PageTaskSnapshotsScoped(
 		}
 	}
 	page := TaskPage{
-		Groups:   m.fileGroupsLocked(),
+		Groups:   m.fileGroupsReadOnlyLocked(),
 		Tasks:    make([]TaskSnapshot, 0, min(limit, max(0, total-offset))),
 		Summary:  m.summaryLocked(),
 		Offset:   offset,
@@ -952,68 +993,359 @@ func (m *Manager) PageTaskSnapshotsScoped(
 		Revision: m.revision,
 		Version:  validator,
 	}
-	if sortField != "" {
-		if sortField == "id" {
-			m.appendTaskPageByID(&page, status, search, sortOrder == "desc")
-			return m.versionTaskPageLocked(page, sortField), false
-		}
-		if sortField == "status" {
-			m.appendTaskPageByStatus(&page, status, search, sortOrder == "desc")
-			return m.versionTaskPageLocked(page, sortField), false
-		}
-		matches := make([]*Task, 0, total)
-		for _, id := range m.orderedIDs {
-			if task := m.tasks[id]; taskMatchesPage(task, status, search) {
-				matches = append(matches, task)
-			}
-		}
-		sortTasksForPage(matches, sortField, sortOrder)
-		for index := offset; index < len(matches) && len(page.Tasks) < limit; index++ {
-			page.Tasks = append(page.Tasks, m.snapshotTask(matches[index]))
+	if total == 0 || offset >= total {
+		return m.versionTaskPageLocked(page, sortField), false
+	}
+	if sortField == "" || sortField == "id" {
+		m.appendTaskPageByID(&page, status, search, sortField == "" || sortOrder == "desc", true)
+		return m.versionTaskPageLocked(page, sortField), false
+	}
+	if sortField == "status" {
+		m.appendTaskPageByStatus(&page, status, search, sortOrder == "desc", true)
+		return m.versionTaskPageLocked(page, sortField), false
+	}
+	topK := offset + limit
+	if topK > 0 && topK <= 512 {
+		selected, matchedTotal := m.selectTopTasksLocked(status, search, TaskListScope{}, sortField, sortOrder, offset, limit)
+		page.Total = matchedTotal
+		for _, task := range selected {
+			page.Tasks = append(page.Tasks, m.snapshotTask(task))
 		}
 		return m.versionTaskPageLocked(page, sortField), false
 	}
-	m.appendTaskPageByID(&page, status, search, true)
+	matches := make([]*Task, 0, total)
+	for _, task := range m.tasks {
+		if taskMatchesPage(task, status, search) {
+			matches = append(matches, task)
+		}
+	}
+	page.Total = len(matches)
+	sortTasksForPage(matches, sortField, sortOrder)
+	for index := offset; index < len(matches) && len(page.Tasks) < limit; index++ {
+		page.Tasks = append(page.Tasks, m.snapshotTask(matches[index]))
+	}
 	return m.versionTaskPageLocked(page, sortField), false
+}
+
+func comparePageOrder(first, second *Task, field, order string) int {
+	if field == "size" && (first.displaySize() > 0) != (second.displaySize() > 0) {
+		return compareInt64(second.displaySize(), first.displaySize())
+	}
+	if field == "remaining" && (taskRemainingSeconds(first) > 0) != (taskRemainingSeconds(second) > 0) {
+		return compareInt64(taskRemainingSeconds(second), taskRemainingSeconds(first))
+	}
+	comparison := compareTasksForPage(first, second, field)
+	if comparison == 0 {
+		comparison = compareInt64(first.ID, second.ID)
+	}
+	if order == "desc" || field == "" {
+		return -comparison
+	}
+	return comparison
 }
 
 func sortTasksForPage(tasks []*Task, field, order string) {
 	// The ID tie-breaker defines a total order, so a stable sort is unnecessary.
+	switch field {
+	case "size":
+		type item struct {
+			task *Task
+			size int64
+		}
+		items := make([]item, len(tasks))
+		for i, t := range tasks {
+			items[i] = item{task: t, size: t.displaySize()}
+		}
+		desc := order == "desc"
+		slices.SortFunc(items, func(a, b item) int {
+			if (a.size > 0) != (b.size > 0) {
+				return compareInt64(b.size, a.size)
+			}
+			cmp := compareInt64(a.size, b.size)
+			if cmp == 0 {
+				cmp = compareInt64(a.task.ID, b.task.ID)
+			}
+			if desc {
+				return -cmp
+			}
+			return cmp
+		})
+		for i, it := range items {
+			tasks[i] = it.task
+		}
+		return
+	case "remaining":
+		type item struct {
+			task *Task
+			rem  int64
+		}
+		items := make([]item, len(tasks))
+		for i, t := range tasks {
+			items[i] = item{task: t, rem: taskRemainingSeconds(t)}
+		}
+		desc := order == "desc"
+		slices.SortFunc(items, func(a, b item) int {
+			if (a.rem > 0) != (b.rem > 0) {
+				return compareInt64(b.rem, a.rem)
+			}
+			cmp := compareInt64(a.rem, b.rem)
+			if cmp == 0 {
+				cmp = compareInt64(a.task.ID, b.task.ID)
+			}
+			if desc {
+				return -cmp
+			}
+			return cmp
+		})
+		for i, it := range items {
+			tasks[i] = it.task
+		}
+		return
+	case "progress":
+		type item struct {
+			task       *Task
+			text       string
+			percent    float64
+			hasPercent bool
+		}
+		items := make([]item, len(tasks))
+		for i, t := range tasks {
+			text := t.Progress
+			if t.Error != "" {
+				text = t.Error
+			}
+			pct, ok := progressPercent(text)
+			items[i] = item{task: t, text: text, percent: pct, hasPercent: ok}
+		}
+		desc := order == "desc"
+		slices.SortFunc(items, func(a, b item) int {
+			cmp := 0
+			if a.hasPercent && b.hasPercent {
+				if a.percent < b.percent {
+					cmp = -1
+				} else if a.percent > b.percent {
+					cmp = 1
+				}
+			}
+			if cmp == 0 && a.hasPercent != b.hasPercent {
+				if a.hasPercent {
+					cmp = -1
+				} else {
+					cmp = 1
+				}
+			}
+			if cmp == 0 {
+				cmp = compareFold(a.text, b.text)
+			}
+			if cmp == 0 {
+				cmp = compareInt64(a.task.ID, b.task.ID)
+			}
+			if desc {
+				return -cmp
+			}
+			return cmp
+		})
+		for i, it := range items {
+			tasks[i] = it.task
+		}
+		return
+	}
 	slices.SortFunc(tasks, func(first, second *Task) int {
-		if field == "size" && (first.displaySize() > 0) != (second.displaySize() > 0) {
-			return compareInt64(second.displaySize(), first.displaySize())
-		}
-		if field == "remaining" && (taskRemainingSeconds(first) > 0) != (taskRemainingSeconds(second) > 0) {
-			return compareInt64(taskRemainingSeconds(second), taskRemainingSeconds(first))
-		}
-		comparison := compareTasksForPage(first, second, field)
-		if comparison == 0 {
-			comparison = compareInt64(first.ID, second.ID)
-		}
-		if order == "desc" || field == "" {
-			return -comparison
-		}
-		return comparison
+		return comparePageOrder(first, second, field, order)
 	})
 }
 
-func (m *Manager) appendTaskPageByID(page *TaskPage, status Status, search string, descending bool) {
+type fileHeapItem struct {
+	name string
+	id   int64
+	task *Task
+}
+
+func compareFileItem(first, second fileHeapItem, desc bool) int {
+	cmp := compareFold(first.name, second.name)
+	if cmp == 0 {
+		cmp = compareInt64(first.id, second.id)
+	}
+	if desc {
+		return -cmp
+	}
+	return cmp
+}
+
+func siftDownFileItems(heap []fileHeapItem, root int, desc bool) {
+	n := len(heap)
+	for {
+		left := 2*root + 1
+		if left >= n {
+			return
+		}
+		largest := left
+		if right := left + 1; right < n && compareFileItem(heap[right], heap[left], desc) > 0 {
+			largest = right
+		}
+		if compareFileItem(heap[largest], heap[root], desc) <= 0 {
+			return
+		}
+		heap[root], heap[largest] = heap[largest], heap[root]
+		root = largest
+	}
+}
+
+func siftDownTasks(heap []*Task, root int, field, order string) {
+	n := len(heap)
+	for {
+		left := 2*root + 1
+		if left >= n {
+			return
+		}
+		largest := left
+		if right := left + 1; right < n && comparePageOrder(heap[right], heap[left], field, order) > 0 {
+			largest = right
+		}
+		if comparePageOrder(heap[largest], heap[root], field, order) <= 0 {
+			return
+		}
+		heap[root], heap[largest] = heap[largest], heap[root]
+		root = largest
+	}
+}
+
+func (m *Manager) selectTopTasksLocked(
+	status Status,
+	search string,
+	scope TaskListScope,
+	field, order string,
+	offset, limit int,
+) ([]*Task, int) {
+	topK := offset + limit
+	total := 0
+	hasScope := scope != (TaskListScope{})
+	if field == "file" {
+		desc := order == "desc"
+		heap := make([]fileHeapItem, 0, min(topK, len(m.orderedIDs)))
+		var worst fileHeapItem
+		start, end, step := 0, len(m.orderedIDs), 1
+		if desc {
+			start, end, step = len(m.orderedIDs)-1, -1, -1
+		}
+		for i := start; i != end; i += step {
+			task := m.tasks[m.orderedIDs[i]]
+			if task == nil || (status != "" && task.Status != status) {
+				continue
+			}
+			if hasScope {
+				if scope.Module != "" && task.ModuleID != scope.Module {
+					continue
+				}
+				if scope.Category != "" && task.overviewCategory != scope.Category {
+					if task.overviewCategory != "" || m.classifyTask(task) != scope.Category {
+						continue
+					}
+				}
+			}
+			if search != "" && !taskMatchesPage(task, "", search) {
+				continue
+			}
+			total++
+			name := task.OutputName
+			if name == "" {
+				name = task.Name
+			}
+			if len(heap) < topK {
+				heap = append(heap, fileHeapItem{name: name, id: task.ID, task: task})
+				if len(heap) == topK {
+					for j := len(heap)/2 - 1; j >= 0; j-- {
+						siftDownFileItems(heap, j, desc)
+					}
+					worst = heap[0]
+				}
+				continue
+			}
+			if name == worst.name {
+				if (desc && task.ID <= worst.id) || (!desc && task.ID >= worst.id) {
+					continue
+				}
+			} else {
+				cmp := compareFold(name, worst.name)
+				if (desc && cmp <= 0) || (!desc && cmp >= 0) {
+					continue
+				}
+			}
+			heap[0] = fileHeapItem{name: name, id: task.ID, task: task}
+			siftDownFileItems(heap, 0, desc)
+			worst = heap[0]
+		}
+		if offset >= len(heap) {
+			return nil, total
+		}
+		slices.SortFunc(heap, func(a, b fileHeapItem) int {
+			return compareFileItem(a, b, desc)
+		})
+		endIdx := min(len(heap), topK)
+		selected := make([]*Task, endIdx-offset)
+		for i := offset; i < endIdx; i++ {
+			selected[i-offset] = heap[i].task
+		}
+		return selected, total
+	}
+	heap := make([]*Task, 0, min(topK, len(m.orderedIDs)))
+	start, end, step := 0, len(m.orderedIDs), 1
+	if order == "desc" || field == "" {
+		start, end, step = len(m.orderedIDs)-1, -1, -1
+	}
+	for i := start; i != end; i += step {
+		task := m.tasks[m.orderedIDs[i]]
+		if task == nil || (status != "" && task.Status != status) {
+			continue
+		}
+		if hasScope && !m.taskMatchesScopeLocked(task, scope) {
+			continue
+		}
+		if search != "" && !taskMatchesPage(task, "", search) {
+			continue
+		}
+		total++
+		if len(heap) < topK {
+			heap = append(heap, task)
+			if len(heap) == topK {
+				for j := len(heap)/2 - 1; j >= 0; j-- {
+					siftDownTasks(heap, j, field, order)
+				}
+			}
+			continue
+		}
+		if comparePageOrder(task, heap[0], field, order) < 0 {
+			heap[0] = task
+			siftDownTasks(heap, 0, field, order)
+		}
+	}
+	if offset >= len(heap) {
+		return nil, total
+	}
+	sortTasksForPage(heap, field, order)
+	return heap[offset:min(len(heap), topK)], total
+}
+
+func (m *Manager) appendTaskPageByID(page *TaskPage, status Status, search string, descending, countKnown bool) {
 	skipped := 0
 	if descending {
-		for index := len(m.orderedIDs) - 1; index >= 0 && len(page.Tasks) < page.Limit; index-- {
-			m.appendTaskToPage(page, m.tasks[m.orderedIDs[index]], status, search, &skipped)
+		for index := len(m.orderedIDs) - 1; index >= 0; index-- {
+			if countKnown && len(page.Tasks) >= page.Limit {
+				return
+			}
+			m.appendTaskToPage(page, m.tasks[m.orderedIDs[index]], status, search, &skipped, countKnown)
 		}
 		return
 	}
 	for _, id := range m.orderedIDs {
-		if len(page.Tasks) >= page.Limit {
+		if countKnown && len(page.Tasks) >= page.Limit {
 			return
 		}
-		m.appendTaskToPage(page, m.tasks[id], status, search, &skipped)
+		m.appendTaskToPage(page, m.tasks[id], status, search, &skipped, countKnown)
 	}
 }
 
-func (m *Manager) appendTaskPageByStatus(page *TaskPage, status Status, search string, descending bool) {
+func (m *Manager) appendTaskPageByStatus(page *TaskPage, status Status, search string, descending, countKnown bool) {
 	skipped := 0
 	ranks := [6]int{0, 1, 2, 3, 4, 5}
 	rankCount := len(ranks)
@@ -1031,35 +1363,43 @@ func (m *Manager) appendTaskPageByStatus(page *TaskPage, status Status, search s
 			}
 		}
 		if descending {
-			for index := len(m.orderedIDs) - 1; index >= 0 && len(page.Tasks) < page.Limit; index-- {
+			for index := len(m.orderedIDs) - 1; index >= 0; index-- {
+				if countKnown && len(page.Tasks) >= page.Limit {
+					return
+				}
 				task := m.tasks[m.orderedIDs[index]]
 				if task != nil && taskStatusSortRank(task.Status) == rank {
-					m.appendTaskToPage(page, task, status, search, &skipped)
+					m.appendTaskToPage(page, task, status, search, &skipped, countKnown)
 				}
 			}
 			continue
 		}
 		for _, id := range m.orderedIDs {
-			if len(page.Tasks) >= page.Limit {
+			if countKnown && len(page.Tasks) >= page.Limit {
 				return
 			}
 			task := m.tasks[id]
 			if task != nil && taskStatusSortRank(task.Status) == rank {
-				m.appendTaskToPage(page, task, status, search, &skipped)
+				m.appendTaskToPage(page, task, status, search, &skipped, countKnown)
 			}
 		}
 	}
 }
 
-func (m *Manager) appendTaskToPage(page *TaskPage, task *Task, status Status, search string, skipped *int) {
+func (m *Manager) appendTaskToPage(page *TaskPage, task *Task, status Status, search string, skipped *int, countKnown bool) {
 	if !taskMatchesPage(task, status, search) {
 		return
+	}
+	if !countKnown {
+		page.Total++
 	}
 	if *skipped < page.Offset {
 		*skipped++
 		return
 	}
-	page.Tasks = append(page.Tasks, m.snapshotTask(task))
+	if len(page.Tasks) < page.Limit {
+		page.Tasks = append(page.Tasks, m.snapshotTask(task))
+	}
 }
 
 func compareTasksForPage(first, second *Task, field string) int {
@@ -1188,9 +1528,9 @@ func taskMatchesPage(task *Task, status Status, search string) bool {
 	if search == "" {
 		return true
 	}
-	return containsFold(task.OutputName, search) ||
-		containsFold(task.Name, search) ||
-		containsFold(task.Link, search)
+	return (task.OutputName != "" && containsFold(task.OutputName, search)) ||
+		(task.Name != "" && containsFold(task.Name, search)) ||
+		(task.Link != "" && containsFold(task.Link, search))
 }
 
 func compareFold(left, right string) int {
@@ -1213,6 +1553,12 @@ func compareFold(left, right string) int {
 }
 
 func containsFold(value, lowerNeedle string) bool {
+	if len(lowerNeedle) == 0 {
+		return true
+	}
+	if len(value) == 0 {
+		return false
+	}
 	if strings.Contains(value, lowerNeedle) {
 		return true
 	}
@@ -1292,8 +1638,7 @@ func (m *Manager) HasActiveBitTorrent() bool {
 		if task.Status != StatusQueued && task.Status != StatusDownloading && task.Status != StatusPaused {
 			continue
 		}
-		var identity requestIdentity
-		if task.RequestJSON != "" && json.Unmarshal([]byte(task.RequestJSON), &identity) == nil && identity.BitTorrent != nil {
+		if task.readRequestKind() == requestKindBitTorrent {
 			return true
 		}
 	}
@@ -1321,7 +1666,7 @@ func (m *Manager) snapshotTask(task *Task) TaskSnapshot {
 	return TaskSnapshot{
 		Revision:       task.Revision,
 		UpdateDownload: task.UpdateDownload,
-		Category:       m.classifyTask(task), TotalLength: task.TotalLength, SizeHint: task.sizeHint(),
+		Category:       m.taskCategoryLocked(task), TotalLength: task.TotalLength, SizeHint: task.sizeHint(),
 		CompletedLength: task.CompletedLength, DownloadSpeed: task.DownloadSpeed,
 		ID: task.ID, Name: task.Name, Link: task.Link, Folder: task.Folder,
 		OutputName: task.OutputName, Status: task.Status, Progress: task.Progress,
@@ -2382,7 +2727,7 @@ func (m *Manager) applyStatuses(statuses []ariaStatus) {
 func (m *Manager) applyStatusesAtRevision(statuses []ariaStatus, pollRevision int64) {
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
-	if m.artifacts != nil {
+	if m.artifacts.hasJobs() {
 		current := make([]ariaStatus, 0, len(statuses))
 		indices := make([]int, 0, len(statuses))
 		m.mu.RLock()
@@ -2402,9 +2747,54 @@ func (m *Manager) applyStatusesAtRevision(statuses []ariaStatus, pollRevision in
 	}
 	updates := make([]*Task, 0, len(statuses))
 	diagnosticLogs := make([]string, 0)
-	statesByGID := make(map[string]ariaStatus, len(statuses))
+	hasFollows := false
 	for _, state := range statuses {
-		statesByGID[state.GID] = state
+		if len(state.FollowedBy) > 0 {
+			hasFollows = true
+			break
+		}
+	}
+	var statesByGID map[string]ariaStatus
+	if hasFollows {
+		statesByGID = make(map[string]ariaStatus, len(statuses))
+		for _, state := range statuses {
+			statesByGID[state.GID] = state
+		}
+	}
+	// Perform disk-based HTTP resume control probing outside m.mu.Lock() and at
+	// most once per error occurrence (GID + TotalLength).
+	var damagedResume map[string]bool
+	if !m.usesNativeHTTPState() {
+		type resumeProbe struct {
+			gid         string
+			totalLength string
+			task        *Task
+		}
+		var probes []resumeProbe
+		m.mu.RLock()
+		for _, state := range statuses {
+			if state.Status != "error" || state.ErrorCode != "1" {
+				continue
+			}
+			task := m.tasks[m.gids[state.GID]]
+			if task == nil || (task.PreviousGID != "" && task.PreviousGID == task.GID) ||
+				(pollRevision >= 0 && task.Revision > pollRevision) || isMediaTask(task) {
+				continue
+			}
+			if task.errorProbeGID == task.GID && task.errorProbeTotal == state.TotalLength {
+				continue
+			}
+			if task.readRequestKind() == requestKindHTTP {
+				probes = append(probes, resumeProbe{gid: state.GID, totalLength: state.TotalLength, task: cloneTask(task)})
+			}
+		}
+		m.mu.RUnlock()
+		for _, probe := range probes {
+			if damagedResume == nil {
+				damagedResume = make(map[string]bool, len(probes))
+			}
+			damagedResume[probe.gid] = invalidHTTPResumeControl(probe.task, probe.totalLength)
+		}
 	}
 	m.mu.Lock()
 	applyRevision := m.revision
@@ -2417,46 +2807,50 @@ func (m *Manager) applyStatusesAtRevision(statuses []ariaStatus, pollRevision in
 		return task != nil && (task.PreviousGID == "" || task.PreviousGID != task.GID) &&
 			(pollRevision < 0 || task.Revision <= pollRevision || task.Revision > applyRevision)
 	}
-	for _, parent := range statuses {
-		if len(parent.FollowedBy) == 0 {
-			continue
-		}
-		task := m.tasks[m.gids[parent.GID]]
-		if !isCurrent(task) {
-			continue
-		}
-		childGID := ""
-		for _, candidate := range parent.FollowedBy {
-			child, ok := statesByGID[candidate]
-			if ok && child.Bittorrent != nil {
-				childGID = candidate
-				break
+	if hasFollows {
+		for _, parent := range statuses {
+			if len(parent.FollowedBy) == 0 {
+				continue
 			}
-		}
-		if childGID == "" && len(parent.FollowedBy) == 1 {
-			// The active/waiting/stopped RPC pages are read separately. A torrent
-			// child can appear after its page was fetched but before the completed
-			// metadata parent was fetched; preserve the announced child identity.
-			var identity requestIdentity
-			if json.Unmarshal([]byte(task.RequestJSON), &identity) == nil && identity.BitTorrent != nil {
-				childGID = parent.FollowedBy[0]
+			task := m.tasks[m.gids[parent.GID]]
+			if !isCurrent(task) {
+				continue
 			}
+			childGID := ""
+			for _, candidate := range parent.FollowedBy {
+				child, ok := statesByGID[candidate]
+				if ok && child.Bittorrent != nil {
+					childGID = candidate
+					break
+				}
+			}
+			if childGID == "" && len(parent.FollowedBy) == 1 {
+				// The active/waiting/stopped RPC pages are read separately. A torrent
+				// child can appear after its page was fetched but before the completed
+				// metadata parent was fetched; preserve the announced child identity.
+				if task.requestKind == requestKindUnknown || task.requestKindJSON != task.RequestJSON {
+					task.cacheRequestKind()
+				}
+				if task.requestKind == requestKindBitTorrent {
+					childGID = parent.FollowedBy[0]
+				}
+			}
+			if childGID == "" {
+				continue
+			}
+			if owner, exists := m.gids[childGID]; exists && owner != task.ID {
+				continue
+			}
+			delete(m.gids, parent.GID)
+			task.GID = childGID
+			m.gids[childGID] = task.ID
+			if task.Status != StatusPaused {
+				m.setStatusLocked(task, StatusQueued)
+			}
+			task.Progress = "Torrent metadata loaded; checking local files"
+			m.touchTaskLocked(task)
+			updates = append(updates, snapshotTaskUpdate(task))
 		}
-		if childGID == "" {
-			continue
-		}
-		if owner, exists := m.gids[childGID]; exists && owner != task.ID {
-			continue
-		}
-		delete(m.gids, parent.GID)
-		task.GID = childGID
-		m.gids[childGID] = task.ID
-		if task.Status != StatusPaused {
-			m.setStatusLocked(task, StatusQueued)
-		}
-		task.Progress = "Torrent metadata loaded; checking local files"
-		m.touchTaskLocked(task)
-		updates = append(updates, snapshotTaskUpdate(task))
 	}
 	for _, state := range statuses {
 		task := m.tasks[m.gids[state.GID]]
@@ -2474,6 +2868,7 @@ func (m *Manager) applyStatusesAtRevision(statuses []ariaStatus, pollRevision in
 		if task.Status == StatusDone || task.Status == StatusError {
 			m.releaseAriaSlotLocked(task.ID)
 		}
+		parsedSpeed, _ := strconv.ParseInt(state.DownloadSpeed, 10, 64)
 		nextProgress := formatProgress(state)
 		if task.Media != nil {
 			nextProgress = formatMediaProgress(task.Media)
@@ -2484,11 +2879,10 @@ func (m *Manager) applyStatusesAtRevision(statuses []ariaStatus, pollRevision in
 			}
 		}
 		if state.Bittorrent != nil && oldProgress != nextProgress {
-			speed, _ := strconv.ParseInt(state.DownloadSpeed, 10, 64)
-			if speed <= 0 {
+			if parsedSpeed <= 0 {
 				diagnosticLogs = append(diagnosticLogs, fmt.Sprintf("BT task %d zero-speed diagnostics: %s", task.ID, bitTorrentProgressDetails(state)))
 			} else if bitTorrentProgressWasIdle(oldProgress) {
-				diagnosticLogs = append(diagnosticLogs, fmt.Sprintf("BT task %d transfer resumed at %s/s", task.ID, formatBytes(speed)))
+				diagnosticLogs = append(diagnosticLogs, fmt.Sprintf("BT task %d transfer resumed at %s/s", task.ID, formatBytes(parsedSpeed)))
 			}
 		}
 		task.Progress = nextProgress
@@ -2498,8 +2892,10 @@ func (m *Manager) applyStatusesAtRevision(statuses []ariaStatus, pollRevision in
 			if task.Error == "" {
 				task.Error = "aria2 error code " + state.ErrorCode
 			}
-			var identity requestIdentity
-			isHTTP := !isMediaTask(task) && json.Unmarshal([]byte(task.RequestJSON), &identity) == nil && identity.BitTorrent == nil
+			if task.requestKind == requestKindUnknown || task.requestKindJSON != task.RequestJSON {
+				task.cacheRequestKind()
+			}
+			isHTTP := !isMediaTask(task) && task.requestKind == requestKindHTTP
 			if isHTTP && (state.ErrorCode == "8" || state.ErrorCode == "10" || requiresCleanHTTPRestart(task.Error)) {
 				task.TransferState = transferRestart
 			}
@@ -2507,9 +2903,17 @@ func (m *Manager) applyStatusesAtRevision(statuses []ariaStatus, pollRevision in
 				task.TransferState = transferRestart
 				task.Error = "HTTP output has no matching native recovery state; retry will restart this file from zero"
 			}
-			if isHTTP && !m.usesNativeHTTPState() && state.ErrorCode == "1" && invalidHTTPResumeControl(task, state.TotalLength) {
-				task.TransferState = transferRestart
-				task.Error = "HTTP resume control file is damaged; retry will restart this file from zero"
+			if isHTTP && !m.usesNativeHTTPState() && state.ErrorCode == "1" {
+				if damaged, probed := damagedResume[state.GID]; probed {
+					task.errorProbeGID = task.GID
+					task.errorProbeTotal = state.TotalLength
+					if damaged {
+						task.TransferState = transferRestart
+						task.Error = "HTTP resume control file is damaged; retry will restart this file from zero"
+					}
+				} else if task.TransferState == transferRestart && oldError == "HTTP resume control file is damaged; retry will restart this file from zero" {
+					task.Error = oldError
+				}
 			}
 			if requiresCleanHTTPRestart(task.Error) && oldError != task.Error {
 				diagnosticLogs = append(diagnosticLogs, fmt.Sprintf("task %d HTTP byte-range resume state no longer matches the remote object; retry will discard only this task's partial file and restart from zero", task.ID))
@@ -2532,7 +2936,7 @@ func (m *Manager) applyStatusesAtRevision(statuses []ariaStatus, pollRevision in
 			}
 		}
 		task.CompletedLength, _ = strconv.ParseInt(state.CompletedLength, 10, 64)
-		task.DownloadSpeed, _ = strconv.ParseInt(state.DownloadSpeed, 10, 64)
+		task.DownloadSpeed = parsedSpeed
 		task.CompletedLength = max(0, task.CompletedLength)
 		task.DownloadSpeed = max(0, task.DownloadSpeed)
 		if task.Status != StatusDownloading {
@@ -2640,6 +3044,9 @@ func (m *Manager) replaceTaskLocked(task, replacement *Task) {
 
 	oldGID := task.GID
 	*task = *cloneTask(replacement)
+	if task.requestKind == requestKindUnknown || task.requestKindJSON != task.RequestJSON {
+		task.cacheRequestKind()
+	}
 	m.recordStatusIssueLocked(task, oldStatus)
 	task.overviewCategory, task.overviewSpeed = category, speed
 	m.indexTaskOverviewLocked(task)

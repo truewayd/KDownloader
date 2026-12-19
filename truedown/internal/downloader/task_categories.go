@@ -76,7 +76,7 @@ func (m *Manager) classifyTask(task *Task) string {
 
 // Filtering precedes sorting and pagination, including tasks outside the visible page.
 func (m *Manager) scopedPageLocked(offset, limit int, status Status, search, field, order string, scope TaskListScope, version string) TaskPage {
-	page := TaskPage{Groups: m.fileGroupsLocked(), Tasks: make([]TaskSnapshot, 0, min(limit, len(m.tasks), 200)), Summary: m.summaryLocked(), Offset: offset, Limit: limit, Revision: m.revision, Version: version}
+	page := TaskPage{Groups: m.fileGroupsReadOnlyLocked(), Tasks: make([]TaskSnapshot, 0, min(limit, len(m.tasks), 200)), Summary: m.summaryLocked(), Offset: offset, Limit: limit, Revision: m.revision, Version: version}
 	countKnown := scope.Module == "" && status == "" && search == "" && m.groupCounts != nil
 	if countKnown {
 		page.Total = m.groupCounts[scope.Category]
@@ -138,6 +138,15 @@ func (m *Manager) scopedPageLocked(offset, limit int, status Status, search, fie
 			if countKnown && len(page.Tasks) == limit {
 				return page
 			}
+		}
+		return page
+	}
+	topK := offset + limit
+	if topK > 0 && topK <= 512 {
+		selected, matchedTotal := m.selectTopTasksLocked(status, search, scope, field, order, offset, limit)
+		page.Total = matchedTotal
+		for _, task := range selected {
+			page.Tasks = append(page.Tasks, m.snapshotTask(task))
 		}
 		return page
 	}

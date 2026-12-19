@@ -24,9 +24,15 @@ type Bridge struct {
 
 func New(output io.Writer, owned bool) *Bridge { return &Bridge{output: output, owned: owned} }
 func (b *Bridge) Send(response protocol.DesktopResponse) error {
+	payload, err := json.Marshal(response)
+	if err != nil {
+		return err
+	}
+	payload = append(payload, '\n')
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return json.NewEncoder(b.output).Encode(response)
+	_, err = b.output.Write(payload)
+	return err
 }
 func (b *Bridge) Serve(ctx context.Context, input io.ReadCloser, handler http.Handler) error {
 	ctx, cancel := context.WithCancel(ctx)

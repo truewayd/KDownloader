@@ -16,6 +16,7 @@ var groupIDPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
 var groupSuffixPattern = regexp.MustCompile(`^\.[a-z0-9]{1,16}(\.[a-z0-9]{1,16}){0,3}$`)
 
 var defaultFileGroupIndex = indexFileGroups(defaultFileGroups().Groups)
+var defaultFileGroupsSnapshot = cloneFileGroups(defaultFileGroups())
 
 func indexFileGroups(groups []FileGroup) map[string]string {
 	index := make(map[string]string)
@@ -143,6 +144,18 @@ func (m *Manager) fileGroupsLocked() FileGroupsSnapshot {
 	return cloneFileGroups(m.fileGroups)
 }
 
+func (m *Manager) fileGroupsReadOnlyLocked() FileGroupsSnapshot {
+	if m.fileGroups.Groups == nil {
+		return defaultFileGroupsSnapshot
+	}
+	if m.fileGroups.Icons == nil {
+		snapshot := m.fileGroups
+		snapshot.Icons = fileGroupIcons
+		return snapshot
+	}
+	return m.fileGroups
+}
+
 func (m *Manager) FileGroups() FileGroupsSnapshot {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -193,7 +206,7 @@ func (m *Manager) saveFileGroupsLocked(revision uint64, normalized []FileGroup) 
 	if revision >= maxFileGroupsRevision {
 		return FileGroupsSnapshot{}, &ValidationError{Message: "file group revision is out of range"}
 	}
-	next := FileGroupsSnapshot{Revision: revision + 1, Groups: normalized}
+	next := FileGroupsSnapshot{Revision: revision + 1, Groups: normalized, Icons: fileGroupIcons}
 	data, err := encodeFileGroups(next)
 	if err != nil {
 		return FileGroupsSnapshot{}, err

@@ -176,40 +176,46 @@ func (s *recordStore) InsertBatch(tasks []*Task) error {
 	if _, err := s.db.Exec(`BEGIN IMMEDIATE`); err != nil {
 		return err
 	}
-	for _, task := range tasks {
-		if err := s.insert(task); err != nil {
+	stmt, err := s.db.Prepare(`INSERT INTO download_records (
+		id, fingerprint, request_json, name, link, folder, queue_id, headers_json,
+		download_page, opts_json, output_name, gid, status, progress, error,
+		created_at, updated_at, revision, dropbox_direct, total_length, remote_digest, remote_name, module_id, transfer_state, previous_gid
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		_, _ = s.db.Exec(`ROLLBACK`)
+		return err
+	}
+	for _, t := range tasks {
+		headers, err := json.Marshal(t.Headers)
+		if err != nil {
+			stmt.Close()
+			_, _ = s.db.Exec(`ROLLBACK`)
+			return err
+		}
+		opts, err := json.Marshal(t.Opts)
+		if err != nil {
+			stmt.Close()
+			_, _ = s.db.Exec(`ROLLBACK`)
+			return err
+		}
+		if err := stmt.Exec(
+			t.ID, t.Fingerprint, t.RequestJSON, t.Name, t.Link, t.Folder, t.QueueID,
+			string(headers), t.DownloadPage, string(opts), t.OutputName, t.GID,
+			string(t.Status), t.Progress, t.Error, formatDBTime(t.CreatedAt), formatDBTime(t.UpdatedAt), t.Revision,
+			boolInt(t.DropboxDirect),
+			t.TotalLength, t.RemoteDigest, t.RemoteName, t.ModuleID, t.TransferState, t.PreviousGID,
+		); err != nil {
+			stmt.Close()
 			_, _ = s.db.Exec(`ROLLBACK`)
 			return err
 		}
 	}
+	stmt.Close()
 	if _, err := s.db.Exec(`COMMIT`); err != nil {
 		_, _ = s.db.Exec(`ROLLBACK`)
 		return err
 	}
 	return nil
-}
-
-func (s *recordStore) insert(t *Task) error {
-	headers, err := json.Marshal(t.Headers)
-	if err != nil {
-		return err
-	}
-	opts, err := json.Marshal(t.Opts)
-	if err != nil {
-		return err
-	}
-	_, err = s.db.Exec(`INSERT INTO download_records (
-		id, fingerprint, request_json, name, link, folder, queue_id, headers_json,
-		download_page, opts_json, output_name, gid, status, progress, error,
-		created_at, updated_at, revision, dropbox_direct, total_length, remote_digest, remote_name, module_id, transfer_state, previous_gid
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		t.ID, t.Fingerprint, t.RequestJSON, t.Name, t.Link, t.Folder, t.QueueID,
-		string(headers), t.DownloadPage, string(opts), t.OutputName, t.GID,
-		string(t.Status), t.Progress, t.Error, formatDBTime(t.CreatedAt), formatDBTime(t.UpdatedAt), t.Revision,
-		boolInt(t.DropboxDirect),
-		t.TotalLength, t.RemoteDigest, t.RemoteName, t.ModuleID, t.TransferState, t.PreviousGID,
-	)
-	return err
 }
 
 func (s *recordStore) UpdateRequest(t *Task) error {
@@ -248,17 +254,24 @@ func (s *recordStore) UpdateBatch(tasks []*Task) error {
 	if _, err := s.db.Exec(`BEGIN IMMEDIATE`); err != nil {
 		return err
 	}
+	stmt, err := s.db.Prepare(`UPDATE download_records SET
+		name=?, folder=?, output_name=?, gid=?, status=?, progress=?, error=?, updated_at=?, revision=?, total_length=?, remote_digest=?, remote_name=?, transfer_state=?, previous_gid=?
+		WHERE id=? AND revision<=?`)
+	if err != nil {
+		_, _ = s.db.Exec(`ROLLBACK`)
+		return err
+	}
 	for _, t := range tasks {
-		if _, err := s.db.Exec(`UPDATE download_records SET
-			name=?, folder=?, output_name=?, gid=?, status=?, progress=?, error=?, updated_at=?, revision=?, total_length=?, remote_digest=?, remote_name=?, transfer_state=?, previous_gid=?
-			WHERE id=? AND revision<=?`,
+		if err := stmt.Exec(
 			t.Name, t.Folder, t.OutputName, t.GID, string(t.Status), t.Progress, t.Error,
 			formatDBTime(t.UpdatedAt), t.Revision, t.TotalLength, t.RemoteDigest, t.RemoteName, t.TransferState, t.PreviousGID, t.ID, t.Revision,
 		); err != nil {
+			stmt.Close()
 			_, _ = s.db.Exec(`ROLLBACK`)
 			return err
 		}
 	}
+	stmt.Close()
 	if _, err := s.db.Exec(`COMMIT`); err != nil {
 		_, _ = s.db.Exec(`ROLLBACK`)
 		return err

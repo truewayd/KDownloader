@@ -1,6 +1,7 @@
 package applog
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -24,6 +25,9 @@ type Logger struct {
 	file     *os.File
 	size     int64
 	day      string
+	dayYear  int
+	dayMonth time.Month
+	dayDay   int
 	stop     chan struct{}
 	done     chan struct{}
 	stopOnce sync.Once
@@ -88,7 +92,8 @@ func (logger *Logger) runMaintenance() {
 
 // Run under the writer lock so cleanup never races rotation or a tail read.
 func (logger *Logger) maintain(now time.Time) error {
-	day := now.Local().Format("2006-01-02")
+	localNow := now.Local()
+	day := localNow.Format("2006-01-02")
 	if logger.file != nil && logger.size > 0 && logger.day != day {
 		if err := logger.file.Close(); err != nil {
 			return err
@@ -102,6 +107,7 @@ func (logger *Logger) maintain(now time.Time) error {
 		}
 	}
 	logger.day = day
+	logger.dayYear, logger.dayMonth, logger.dayDay = localNow.Date()
 	for index := 1; index <= maximumBackups; index++ {
 		path := fmt.Sprintf("%s.%d", logger.path, index)
 		info, err := regularFileInfo(path)
@@ -145,8 +151,9 @@ func (logger *Logger) Write(input []byte) (int, error) {
 	if logger.file == nil {
 		return 0, fmt.Errorf("TrueDown application log is closed")
 	}
-	if logger.day != time.Now().Local().Format("2006-01-02") {
-		if err := logger.maintain(time.Now()); err != nil {
+	now := time.Now().Local()
+	if y, m, d := now.Date(); y != logger.dayYear || m != logger.dayMonth || d != logger.dayDay {
+		if err := logger.maintain(now); err != nil {
 			return 0, err
 		}
 	}
@@ -183,9 +190,6 @@ func (logger *Logger) ReadTail(limit int64) (content string, truncated bool, upd
 	if logger.file == nil {
 		return "", false, time.Time{}, fmt.Errorf("TrueDown application log is closed")
 	}
-	if err := logger.file.Sync(); err != nil {
-		return "", false, time.Time{}, err
-	}
 	info, err := regularFileInfo(logger.path)
 	if err != nil {
 		return "", false, time.Time{}, err
@@ -216,7 +220,7 @@ func (logger *Logger) ReadTail(limit int64) (content string, truncated bool, upd
 		data = data[:read]
 	}
 	if start > 0 {
-		if newline := strings.IndexByte(string(data), '\n'); newline >= 0 {
+		if newline := bytes.IndexByte(data, '\n'); newline >= 0 {
 			data = data[newline+1:]
 		}
 	}

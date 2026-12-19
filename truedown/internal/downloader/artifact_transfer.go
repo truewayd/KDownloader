@@ -130,6 +130,16 @@ func (a *artifactTransfers) prepare(task *Task, plan artifactPlan) (*Task, error
 	return transport, nil
 }
 
+func (a *artifactTransfers) hasJobs() bool {
+	if a == nil {
+		return false
+	}
+	a.mu.Lock()
+	n := len(a.jobs)
+	a.mu.Unlock()
+	return n > 0
+}
+
 func (a *artifactTransfers) filter(states []ariaStatus) []ariaStatus {
 	a.mu.Lock()
 	defer a.mu.Unlock()

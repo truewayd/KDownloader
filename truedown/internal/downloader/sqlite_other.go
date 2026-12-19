@@ -28,6 +28,12 @@ type sqliteRows struct {
 	closed bool
 }
 
+type sqliteStmt struct {
+	conn   *sqliteConn
+	stmt   *sql.Stmt
+	closed bool
+}
+
 func openSQLite(path string) (*sqliteConn, error) {
 	dsn := (&url.URL{Scheme: "file", Path: path}).String()
 	db, err := sql.Open("sqlite", dsn)
@@ -100,6 +106,45 @@ func (c *sqliteConn) Query(query string, args ...any) (*sqliteRows, error) {
 		result.inputs[index] = &result.values[index]
 	}
 	return result, nil
+}
+
+func (c *sqliteConn) Prepare(query string) (*sqliteStmt, error) {
+	c.mu.Lock()
+	if c.db == nil {
+		c.mu.Unlock()
+		return nil, fmt.Errorf("sqlite connection is closed")
+	}
+	stmt, err := c.db.Prepare(query)
+	if err != nil {
+		c.mu.Unlock()
+		return nil, fmt.Errorf("sqlite prepare: %w", err)
+	}
+	return &sqliteStmt{conn: c, stmt: stmt}, nil
+}
+
+func (s *sqliteStmt) Exec(args ...any) error {
+	if s == nil || s.closed || s.stmt == nil {
+		return fmt.Errorf("sqlite statement is closed")
+	}
+	if err := validateSQLiteArgs(args); err != nil {
+		return err
+	}
+	if _, err := s.stmt.Exec(args...); err != nil {
+		return fmt.Errorf("sqlite exec: %w", err)
+	}
+	return nil
+}
+
+func (s *sqliteStmt) Close() {
+	if s == nil || s.closed {
+		return
+	}
+	s.closed = true
+	if s.stmt != nil {
+		_ = s.stmt.Close()
+		s.stmt = nil
+	}
+	s.conn.mu.Unlock()
 }
 
 func validateSQLiteArgs(args []any) error {

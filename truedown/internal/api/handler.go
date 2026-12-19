@@ -10,6 +10,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -836,33 +837,34 @@ func Register(mux *http.ServeMux, dm *downloader.Manager, auth TokenAuth, update
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
-		limit, err := boundedQueryInt(r, "limit", 100, 1, 200)
+		query := r.URL.Query()
+		limit, err := boundedQueryIntValue(query, "limit", 100, 1, 200)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		offset, err := boundedQueryInt(r, "offset", 0, 0, 10_000_000)
+		offset, err := boundedQueryIntValue(query, "offset", 0, 0, 10_000_000)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		status, err := taskStatusFilter(r.URL.Query().Get("status"))
+		status, err := taskStatusFilter(query.Get("status"))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		search := strings.TrimSpace(r.URL.Query().Get("search"))
+		search := strings.TrimSpace(query.Get("search"))
 		if len(search) > 512 {
 			http.Error(w, "search is too long", http.StatusBadRequest)
 			return
 		}
-		sortField, sortOrder, err := taskSort(r.URL.Query().Get("sort"), r.URL.Query().Get("order"))
+		sortField, sortOrder, err := taskSort(query.Get("sort"), query.Get("order"))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		category := r.URL.Query().Get("category")
-		module := r.URL.Query().Get("module")
+		category := query.Get("category")
+		module := query.Get("module")
 		if len(category) > 64 || len(module) > 64 {
 			http.Error(w, "invalid task filters", http.StatusBadRequest)
 			return
@@ -875,7 +877,7 @@ func Register(mux *http.ServeMux, dm *downloader.Manager, auth TokenAuth, update
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
-		if rowsVersion := r.URL.Query().Get("rowsVersion"); rowsVersion != "" && rowsVersion == page.RowsVersion {
+		if rowsVersion := query.Get("rowsVersion"); rowsVersion != "" && rowsVersion == page.RowsVersion {
 			page.Tasks = nil
 			page.RowsUnchanged = true
 		}
@@ -888,13 +890,14 @@ func Register(mux *http.ServeMux, dm *downloader.Manager, auth TokenAuth, update
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		status, err := taskStatusFilter(r.URL.Query().Get("status"))
+		query := r.URL.Query()
+		status, err := taskStatusFilter(query.Get("status"))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		search, category := r.URL.Query().Get("search"), r.URL.Query().Get("category")
-		module := r.URL.Query().Get("module")
+		search, category := query.Get("search"), query.Get("category")
+		module := query.Get("module")
 		if len(search) > 512 || len(category) > 64 || len(module) > 64 {
 			http.Error(w, "invalid selection filters", http.StatusBadRequest)
 			return
@@ -1305,7 +1308,11 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 }
 
 func boundedQueryInt(r *http.Request, name string, fallback, minimum, maximum int) (int, error) {
-	raw := strings.TrimSpace(r.URL.Query().Get(name))
+	return boundedQueryIntValue(r.URL.Query(), name, fallback, minimum, maximum)
+}
+
+func boundedQueryIntValue(query url.Values, name string, fallback, minimum, maximum int) (int, error) {
+	raw := strings.TrimSpace(query.Get(name))
 	if raw == "" {
 		return fallback, nil
 	}

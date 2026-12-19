@@ -117,29 +117,41 @@ func (m *Manager) SetTaskSettings(id int64, revision string, values TaskSettings
 	}
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
-	m.mu.Lock()
-	defer m.mu.Unlock()
+
+	m.mu.RLock()
 	task := m.tasks[id]
 	if task == nil {
+		m.mu.RUnlock()
 		return TaskDetails{}, ErrTaskNotFound
 	}
 	if revision == "" || revision != task.Fingerprint {
+		m.mu.RUnlock()
 		return TaskDetails{}, ErrTaskSettingsConflict
 	}
 	if task.Status == StatusDone {
+		m.mu.RUnlock()
 		return TaskDetails{}, &ValidationError{Message: "completed task settings are read-only"}
 	}
 	before := taskSettings(task)
 	changes := taskOptionChanges(before, values)
 	if len(changes) == 0 {
-		return m.taskDetails(task), nil
+		details := m.taskDetails(task)
+		m.mu.RUnlock()
+		return details, nil
 	}
 	if task.Status == StatusDownloading && (before.Connections != values.Connections || before.MaxTries != values.MaxTries || before.RetryWait != values.RetryWait) {
+		m.mu.RUnlock()
 		return TaskDetails{}, &ValidationError{Message: "pause the task before changing connections or retry settings"}
 	}
 	if m.engineExited.Load() {
+		m.mu.RUnlock()
 		return TaskDetails{}, fmt.Errorf("download engine is not running")
 	}
+	proposed := cloneTask(task)
+	admitted := m.ariaAdmitted[id]
+	rpcValue := m.rpc
+	m.mu.RUnlock()
+
 	// A just-created task may still be waiting for its initial SQLite insert.
 	m.store.mu.Lock()
 	rows, err := m.store.db.Query("SELECT id FROM download_records WHERE id=?", id)
@@ -156,7 +168,7 @@ func (m *Manager) SetTaskSettings(id int64, revision string, values TaskSettings
 		return TaskDetails{}, ErrTaskSettingsConflict
 	}
 	var identity requestIdentity
-	if err := json.Unmarshal([]byte(task.RequestJSON), &identity); err != nil {
+	if err := json.Unmarshal([]byte(proposed.RequestJSON), &identity); err != nil {
 		return TaskDetails{}, err
 	}
 	identity.Opts.Connections, identity.Opts.MaxSpeedBps = values.Connections, values.MaxSpeedBps
@@ -169,32 +181,53 @@ func (m *Manager) SetTaskSettings(id int64, revision string, values TaskSettings
 	}
 	digest := sha256.Sum256(data)
 	fingerprint := hex.EncodeToString(digest[:])
-	if owner, exists := m.fingerprints[fingerprint]; exists && owner != id {
+
+	m.mu.RLock()
+	if current := m.tasks[id]; current == nil {
+		m.mu.RUnlock()
+		return TaskDetails{}, ErrTaskNotFound
+	} else if current.Fingerprint != revision {
+		m.mu.RUnlock()
 		return TaskDetails{}, ErrTaskSettingsConflict
 	}
-	proposed := cloneTask(task)
+	if owner, exists := m.fingerprints[fingerprint]; exists && owner != id {
+		m.mu.RUnlock()
+		return TaskDetails{}, ErrTaskSettingsConflict
+	}
+	nextRevision := m.revision + 1
+	m.mu.RUnlock()
+
 	proposed.Opts, proposed.RequestJSON, proposed.Fingerprint = identity.Opts, string(data), fingerprint
-	proposed.Revision, proposed.UpdatedAt = m.revision+1, time.Now()
+	proposed.Revision, proposed.UpdatedAt = nextRevision, time.Now()
 	var rpc taskOptionsRPC
-	if m.ariaAdmitted[id] {
+	if admitted {
 		var ok bool
-		rpc, ok = m.rpc.(taskOptionsRPC)
+		rpc, ok = rpcValue.(taskOptionsRPC)
 		if !ok {
 			return TaskDetails{}, fmt.Errorf("engine does not support task settings")
 		}
-		if err := rpc.changeOptions(task.GID, changes); err != nil {
+		if err := rpc.changeOptions(proposed.GID, changes); err != nil {
 			return TaskDetails{}, err
 		}
 	}
 	if err := m.store.UpdateRequest(proposed); err != nil {
 		if rpc != nil {
-			if rollbackErr := rpc.changeOptions(task.GID, taskOptionChanges(values, before)); rollbackErr != nil {
+			if rollbackErr := rpc.changeOptions(proposed.GID, taskOptionChanges(values, before)); rollbackErr != nil {
 				return TaskDetails{}, fmt.Errorf("save failed: %w; engine rollback failed: %v", err, rollbackErr)
 			}
 		}
 		return TaskDetails{}, err
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	current := m.tasks[id]
+	if current == nil || current.Fingerprint != revision {
+		return TaskDetails{}, ErrTaskSettingsConflict
+	}
+	if proposed.Revision <= m.revision {
+		proposed.Revision = m.revision + 1
+	}
 	m.revision = proposed.Revision
-	m.replaceTaskLocked(task, proposed)
-	return m.taskDetails(task), nil
+	m.replaceTaskLocked(current, proposed)
+	return m.taskDetails(current), nil
 }

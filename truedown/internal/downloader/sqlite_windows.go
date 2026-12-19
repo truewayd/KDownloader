@@ -24,9 +24,11 @@ var (
 	kernel32DLL        = syscall.NewLazyDLL("kernel32.dll")
 	sqliteOpenV2       = sqliteDLL.NewProc("sqlite3_open_v2")
 	sqliteCloseV2      = sqliteDLL.NewProc("sqlite3_close_v2")
-	sqlitePrepareV2    = sqliteDLL.NewProc("sqlite3_prepare_v2")
-	sqliteStep         = sqliteDLL.NewProc("sqlite3_step")
-	sqliteFinalize     = sqliteDLL.NewProc("sqlite3_finalize")
+	sqlitePrepareV2     = sqliteDLL.NewProc("sqlite3_prepare_v2")
+	sqliteStep          = sqliteDLL.NewProc("sqlite3_step")
+	sqliteReset         = sqliteDLL.NewProc("sqlite3_reset")
+	sqliteClearBindings = sqliteDLL.NewProc("sqlite3_clear_bindings")
+	sqliteFinalize      = sqliteDLL.NewProc("sqlite3_finalize")
 	sqliteBindText     = sqliteDLL.NewProc("sqlite3_bind_text")
 	sqliteBindInt64    = sqliteDLL.NewProc("sqlite3_bind_int64")
 	sqliteBindNull     = sqliteDLL.NewProc("sqlite3_bind_null")
@@ -46,6 +48,11 @@ type sqliteConn struct {
 }
 
 type sqliteRows struct {
+	conn *sqliteConn
+	stmt uintptr
+}
+
+type sqliteStmt struct {
 	conn *sqliteConn
 	stmt uintptr
 }
@@ -114,6 +121,46 @@ func (c *sqliteConn) Query(query string, args ...any) (*sqliteRows, error) {
 		return nil, err
 	}
 	return &sqliteRows{conn: c, stmt: stmt}, nil
+}
+
+func (c *sqliteConn) Prepare(query string) (*sqliteStmt, error) {
+	c.mu.Lock()
+	stmt, err := c.prepare(query, nil)
+	if err != nil {
+		c.mu.Unlock()
+		return nil, err
+	}
+	return &sqliteStmt{conn: c, stmt: stmt}, nil
+}
+
+func (s *sqliteStmt) Exec(args ...any) error {
+	if s.stmt == 0 {
+		return fmt.Errorf("sqlite statement is closed")
+	}
+	sqliteReset.Call(s.stmt)
+	sqliteClearBindings.Call(s.stmt)
+	for i, arg := range args {
+		if err := s.conn.bind(s.stmt, i+1, arg); err != nil {
+			return err
+		}
+	}
+	for {
+		rc, _, _ := sqliteStep.Call(s.stmt)
+		if int32(rc) == sqliteDone {
+			return nil
+		}
+		if int32(rc) != sqliteRow {
+			return s.conn.error(int32(rc))
+		}
+	}
+}
+
+func (s *sqliteStmt) Close() {
+	if s.stmt != 0 {
+		sqliteFinalize.Call(s.stmt)
+		s.stmt = 0
+		s.conn.mu.Unlock()
+	}
 }
 
 func (c *sqliteConn) prepare(query string, args []any) (uintptr, error) {
