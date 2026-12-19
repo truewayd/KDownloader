@@ -86,7 +86,13 @@ function clearActiveDownloadRequests() {
 }
 
 chrome.runtime.onMessage.addListener(dispatchDownloadMessage);
-window.addEventListener(EXTENSION_CONTEXT_INVALIDATED_EVENT, clearActiveDownloadRequests, { once: true });
+window.addEventListener(EXTENSION_CONTEXT_INVALIDATED_EVENT, () => {
+  clearActiveDownloadRequests();
+  try {
+    chrome.runtime.onMessage?.removeListener?.(dispatchDownloadMessage);
+  } catch { }
+  window.removeEventListener('pagehide', clearActiveDownloadRequests);
+}, { once: true });
 window.addEventListener('pagehide', clearActiveDownloadRequests);
 
 function setDownloadProgressText(button, message, isCreatorPage) {
@@ -139,9 +145,9 @@ function renderDownloadResult(button, result, isCreatorPage) {
   }
 
   if (!result.success) {
-    const message = result.error || KDI18n.get('statusFailedDecorated');
-    console.error('[Content] downloadComplete error:', message);
-    showTransientButtonStatus(button, 'ERROR', `× ${message}`, isCreatorPage);
+    const label = result.error ? `× ${result.error}` : KDI18n.get('statusFailedDecorated');
+    console.error('[Content] downloadComplete error:', result.error || label);
+    showTransientButtonStatus(button, 'ERROR', label, isCreatorPage);
     return;
   }
 

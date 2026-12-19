@@ -69,13 +69,11 @@
 
     const nextFlag = container.dataset.flag !== "true";
     KDComponents.setBusyState(container, true);
-    container.setAttribute("aria-disabled", "true");
     try {
       const savedFlag = await setCreatorFlag(service, userId, nextFlag);
       if (savedFlag !== null) updateFlagIndicator(container, savedFlag);
     } finally {
       KDComponents.setBusyState(container, false);
-      container.setAttribute("aria-disabled", "false");
     }
   }
 
@@ -87,10 +85,8 @@
     return { service, userId, key: JSON.stringify([String(service), String(userId)]) };
   }
 
-  function addFlagToCard(cardElement, flag) {
-    const identity = getCardIdentity(cardElement);
+  function addFlagToCard(cardElement, flag, identity = getCardIdentity(cardElement), existing = cardElement.querySelector(FLAG_SELECTOR), precheckedStatic = undefined) {
     if (!identity) return;
-    const existing = cardElement.querySelector(FLAG_SELECTOR);
     if (existing?.dataset.kdIdentity === identity.key) {
       KDComponents.ensureActionElement(existing);
       if (existing.getAttribute("aria-busy") !== "true") updateFlagIndicator(existing, flag);
@@ -104,31 +100,52 @@
       handleFlagClick(event, identity.service, identity.userId, indicator)
     );
 
-    ensurePositionContext(cardElement);
+    ensurePositionContext(cardElement, precheckedStatic);
     cardElement.appendChild(indicator);
   }
 
   async function processCreatorCards(context) {
     const cards = Array.from(document.querySelectorAll(CARD_SELECTOR));
-    const flagStates = new Map(cards.map((card) => {
-      const indicator = card.querySelector(FLAG_SELECTOR);
-      return [card, indicator?.dataset.kdFlagVersion];
-    }));
+    const cardMeta = new Map();
     const uniqueIdentities = new Map();
-    for (const identity of cards.map(getCardIdentity).filter(Boolean)) {
-      uniqueIdentities.set(identity.key, identity);
+    for (const card of cards) {
+      const indicator = card.querySelector(FLAG_SELECTOR);
+      const identity = getCardIdentity(card);
+      cardMeta.set(card, { version: indicator?.dataset.kdFlagVersion, identity });
+      if (identity) uniqueIdentities.set(identity.key, identity);
     }
     const identities = Array.from(uniqueIdentities.values());
     if (identities.length === 0) return;
     const flags = await getCreatorFlagsMany(identities);
     if (!flags) return;
     if (!isRenderCurrent(context) || !isFavoritesArtistsPage()) return;
+
+    const pendingWrites = [];
     for (const card of cards) {
       if (!card.isConnected) continue;
-      if (card.querySelector(FLAG_SELECTOR)?.dataset.kdFlagVersion !== flagStates.get(card)) continue;
-      const identity = getCardIdentity(card);
-      if (!identity) continue;
-      addFlagToCard(card, flags[identity.key]);
+      const meta = cardMeta.get(card);
+      if (!meta?.identity) continue;
+      const existing = card.querySelector(FLAG_SELECTOR);
+      if (existing?.dataset.kdFlagVersion !== meta.version) continue;
+      let isStatic;
+      if (existing?.dataset.kdIdentity !== meta.identity.key) {
+        if (card.classList?.contains("kd-position-context")) {
+          isStatic = false;
+        } else {
+          try {
+            isStatic = typeof getComputedStyle === "function"
+              ? (getComputedStyle(card).position || "static") === "static"
+              : true;
+          } catch (error) {
+            isStatic = true;
+          }
+        }
+      }
+      pendingWrites.push({ card, identity: meta.identity, existing, isStatic });
+    }
+
+    for (const { card, identity, existing, isStatic } of pendingWrites) {
+      addFlagToCard(card, flags[identity.key], identity, existing, isStatic);
     }
   }
 
@@ -149,7 +166,7 @@
     let attempts = 0;
     const tryInitialize = () => {
       attempts++;
-      const hasCards = document.querySelectorAll(CARD_SELECTOR).length > 0;
+      const hasCards = !!document.querySelector(CARD_SELECTOR);
       if (hasCards || attempts >= maxAttempts) {
         initializeScript().catch((error) => console.warn("[KD Flag] render failed", error));
         return true;
@@ -168,7 +185,7 @@
       name: "creator-flag-indicators",
       targetSelector: CARD_SELECTOR,
       match: isFavoritesArtistsPage,
-      hasTargets: () => document.querySelectorAll(CARD_SELECTOR).length > 0,
+      hasTargets: () => !!document.querySelector(CARD_SELECTOR),
       render: processCreatorCards,
       cleanup: cleanupFlags,
       maxAttempts: 25,

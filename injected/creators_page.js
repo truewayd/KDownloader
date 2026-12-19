@@ -105,11 +105,21 @@
   }
 
   function writeCache(payload) {
-    const data = payload?.data ?? payload;
+    let data = payload?.data ?? payload;
+    let updatedAt = Number(payload?.updatedAt) || 0;
+    if (payload && typeof payload.__text === 'string') {
+      try {
+        const parsed = JSON.parse(payload.__text);
+        data = parsed?.data ?? parsed;
+        updatedAt = Number(parsed?.updatedAt) || updatedAt;
+      } catch (error) {
+        return Promise.resolve(false);
+      }
+    }
     if (!data || typeof data !== 'object') return Promise.resolve(false);
     return transactionRequest('readwrite', (store) => store.put({
       host,
-      updatedAt: Number(payload?.updatedAt) || Date.now(),
+      updatedAt: updatedAt || Date.now(),
       data,
     })).then(() => true);
   }
@@ -260,9 +270,9 @@
   }
 
   XHR.prototype.open = function (method, url, asyncFlag) {
-    clearSyntheticProperties(this);
-    const result = originalOpen.apply(this, arguments);
     const previous = requestMeta.get(this);
+    if (previous?.syntheticComplete) clearSyntheticProperties(this);
+    const result = originalOpen.apply(this, arguments);
     if (previous) previous.aborted = true;
     requestMeta.set(this, {
       method: String(method || 'GET').toUpperCase(),

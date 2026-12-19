@@ -39,29 +39,48 @@
       }
     };
     try {
-      chrome.storage.local.get([ENABLED_KEY, key], (stored) => {
-        try {
-          const runtimeError = chrome.runtime.lastError;
-          if (sequence === stateReadSequence) {
-            if (runtimeError) {
-              postState(false);
-            } else {
-              const enabled = stored?.[ENABLED_KEY] === true;
-              const cached = stored?.[key] || null;
-              let payload = null;
-              if (enabled && cached && typeof cached.__text === 'string') {
-                try {
-                  payload = JSON.parse(cached.__text);
-                } catch (error) {
-                  payload = null;
-                }
-              } else if (enabled && cached && typeof cached === 'object') {
-                payload = cached;
-              }
-              postState(enabled, payload);
-            }
+      chrome.storage.local.get([ENABLED_KEY], (flagStored) => {
+        const flagError = chrome.runtime.lastError;
+        if (flagError || sequence !== stateReadSequence) {
+          try {
+            if (flagError && sequence === stateReadSequence) postState(false);
+          } finally {
+            finish();
           }
-        } finally {
+          return;
+        }
+        const enabled = flagStored?.[ENABLED_KEY] === true;
+        if (!enabled) {
+          try {
+            postState(false);
+          } finally {
+            finish();
+          }
+          return;
+        }
+        try {
+          chrome.storage.local.get([key], (stored) => {
+            try {
+              const runtimeError = chrome.runtime.lastError;
+              if (sequence === stateReadSequence) {
+                if (runtimeError) {
+                  postState(false);
+                } else {
+                  const cached = stored?.[key] || null;
+                  let payload = null;
+                  if (cached && typeof cached.__text === 'string') {
+                    payload = { __text: cached.__text };
+                  } else if (cached && typeof cached === 'object') {
+                    payload = cached;
+                  }
+                  postState(true, payload);
+                }
+              }
+            } finally {
+              finish();
+            }
+          });
+        } catch (error) {
           finish();
         }
       });

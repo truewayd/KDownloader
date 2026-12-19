@@ -21,6 +21,7 @@ const BTN_STATUS = Object.freeze({
 let kdButtonResetSequence = 0;
 let kdButtonStateSequence = 0;
 let closeActiveExternalLinksModal = null;
+const kdPrecheckedStaticPosition = new WeakMap();
 const MAX_BUTTON_TEXT_LENGTH = 240;
 const MAX_EXTERNAL_LINKS = 500;
 const MAX_EXTERNAL_LINK_LENGTH = 8192;
@@ -36,23 +37,19 @@ function updateButtonStatus(btn, statusKey, customText = null, isCreatorPage = f
   const status = BTN_STATUS[statusKey];
   if (!status || !btn) return;
 
+  const isBusy = statusKey === 'SCANNING' || statusKey === 'SENDING';
   const label = boundedDisplayText(customText || status.text, status.text);
   delete btn.dataset.kdResetToken;
   btn.dataset.kdStateVersion = String(++kdButtonStateSequence);
-  btn.dataset.status = statusKey;
-  btn.disabled = status.disabled;
-  btn.setAttribute('aria-disabled', String(status.disabled));
-  KDComponents.setBusyState(
-    btn,
-    statusKey === 'SCANNING' || statusKey === 'SENDING',
-    { manageDisabled: false }
-  );
+  if (btn.dataset.status !== statusKey) btn.dataset.status = statusKey;
+  if (btn.disabled !== status.disabled) btn.disabled = status.disabled;
+  KDComponents.setBusyState(btn, isBusy, { manageDisabled: false });
 
   if (isCreatorPage) {
-    btn.textContent = status.icon;
-    btn.title = label;
-    btn.setAttribute('aria-label', label);
-  } else {
+    if (btn.textContent !== status.icon) btn.textContent = status.icon;
+    if (btn.title !== label) btn.title = label;
+    if (btn.getAttribute?.('aria-label') !== label) btn.setAttribute('aria-label', label);
+  } else if (btn.textContent !== label) {
     btn.textContent = label;
   }
 }
@@ -62,7 +59,7 @@ function scheduleButtonReset(btn, customText = null, isCreatorPage = false, dela
   const token = String(++kdButtonResetSequence);
   btn.dataset.kdResetToken = token;
   setTimeout(() => {
-    if (btn.dataset.kdResetToken !== token) return;
+    if (btn.isConnected === false || btn.dataset.kdResetToken !== token) return;
     updateButtonStatus(btn, 'IDLE', customText, isCreatorPage);
   }, delayMs);
 }
@@ -113,12 +110,13 @@ function ensureCreatorDownloadButton(container, path, extraClassNames = []) {
     container.appendChild(button);
   } else KDComponents.ensureActionElement(button);
 
-  button.type = 'button';
-  button.setAttribute('variant', 'creator');
-  button.className = extraClassNames.filter(Boolean).join(' ');
-  button.setAttribute('aria-live', 'polite');
-  button.setAttribute('data-batch-download', 'true');
-  button.setAttribute('data-path', path);
+  const className = extraClassNames.filter(Boolean).join(' ');
+  if (button.type !== 'button') button.type = 'button';
+  if (button.getAttribute?.('variant') !== 'creator') button.setAttribute('variant', 'creator');
+  if (button.className !== className) button.className = className;
+  if (button.getAttribute?.('aria-live') !== 'polite') button.setAttribute('aria-live', 'polite');
+  if (button.getAttribute?.('data-batch-download') !== 'true') button.setAttribute('data-batch-download', 'true');
+  if (button.getAttribute?.('data-path') !== path) button.setAttribute('data-path', path);
   if (button.parentElement !== container) container.appendChild(button);
   return button;
 }
@@ -220,20 +218,39 @@ async function renderPostDownloadButton(context, options = {}) {
 async function renderCreatorDownloadButtons(entries, context, options = {}) {
   const normalizedEntries = Array.isArray(entries) ? entries : [];
   const buttonStates = new Map();
+  const entryContainers = new Map();
   for (const entry of normalizedEntries) {
     const container = typeof options.getContainer === 'function'
       ? options.getContainer(entry)
       : (entry.article || entry.postEl);
+    entryContainers.set(entry, container);
     const button = container && findDownloadButtonByPath(container, KD_CREATOR_BUTTON_SELECTOR, entry.path);
     if (button) buttonStates.set(button, button.dataset.kdStateVersion);
   }
   const downloaded = await getDownloadedStatusMap(normalizedEntries);
   if (!isRenderCurrent(context)) return;
 
+  // Read computed positioning for all containers before any DOM writes to avoid N-reflow thrashing.
   for (const entry of normalizedEntries) {
-    const container = typeof options.getContainer === 'function'
-      ? options.getContainer(entry)
-      : (entry.article || entry.postEl);
+    const container = entryContainers.get(entry);
+    if (!container || container.isConnected === false || !entry.path || kdPrecheckedStaticPosition.has(container)) continue;
+    if (container.classList?.contains('kd-position-context')) {
+      kdPrecheckedStaticPosition.set(container, false);
+      continue;
+    }
+    let isStatic = true;
+    try {
+      if (typeof getComputedStyle === 'function') {
+        isStatic = (getComputedStyle(container).position || 'static') === 'static';
+      }
+    } catch (error) {
+      isStatic = true;
+    }
+    kdPrecheckedStaticPosition.set(container, isStatic);
+  }
+
+  for (const entry of normalizedEntries) {
+    const container = entryContainers.get(entry);
     if (!container || container.isConnected === false || !entry.path) continue;
 
     const source = typeof options.getSource === 'function'
@@ -268,18 +285,29 @@ async function renderCreatorDownloadButtons(entries, context, options = {}) {
 
 function ensurePositionContext(element) {
   if (!element?.classList) return false;
-  element.classList.add('kd-overlay-container');
-  if (element.classList.contains('kd-position-context')) return true;
-
-  let position = 'static';
-  try {
-    if (typeof getComputedStyle === 'function') {
-      position = getComputedStyle(element).position || 'static';
-    }
-  } catch (error) {
-    position = 'static';
+  if (element.classList.contains('kd-position-context')) {
+    kdPrecheckedStaticPosition.delete(element);
+    element.classList.add('kd-overlay-container');
+    return true;
   }
-  if (position === 'static') element.classList.add('kd-position-context');
+
+  let needsPositionContext;
+  if (kdPrecheckedStaticPosition.has(element)) {
+    needsPositionContext = kdPrecheckedStaticPosition.get(element);
+    kdPrecheckedStaticPosition.delete(element);
+  } else {
+    let position = 'static';
+    try {
+      if (typeof getComputedStyle === 'function') {
+        position = getComputedStyle(element).position || 'static';
+      }
+    } catch (error) {
+      position = 'static';
+    }
+    needsPositionContext = position === 'static';
+  }
+  element.classList.add('kd-overlay-container');
+  if (needsPositionContext) element.classList.add('kd-position-context');
   return true;
 }
 

@@ -12,6 +12,7 @@ function isPawPostPage() {
 }
 
 function renderPawWatchState(btn, watched) {
+  btn.dataset.status = "IDLE";
   btn.dataset.watched = watched ? "true" : "false";
   btn.textContent = watched ? KDI18n.get("unwatchAction") : KDI18n.get("watchAction");
   btn.title = watched ? KDI18n.get("unwatchTooltip") : KDI18n.get("watchTooltip");
@@ -36,8 +37,8 @@ async function addPawWatchButton(context) {
 
   btn.dataset.kdWatchIdentity = identity;
   btn.dataset.kdInitialized = "false";
+  btn.dataset.status = "SCANNING";
   KDComponents.setBusyState(btn, true);
-  btn.setAttribute("aria-disabled", "true");
   btn.textContent = KDI18n.get("statusProcessing");
 
   let response;
@@ -54,6 +55,7 @@ async function addPawWatchButton(context) {
     if (isExtensionContextInvalidatedError(error)) throw error;
     if (!isRenderCurrent(context) || btn.dataset.kdWatchIdentity !== identity) return;
     const message = boundedDisplayText(getErrorMessage(error), KDI18n.get("statusFailedDecorated"));
+    btn.dataset.status = "ERROR";
     btn.textContent = KDI18n.get("statusFailedDecorated");
     btn.title = message;
     btn.setAttribute("aria-label", message);
@@ -62,14 +64,12 @@ async function addPawWatchButton(context) {
       window.KDRouteWatcher?.schedule("watch-retry", 0);
     };
     KDComponents.setBusyState(btn, false);
-    btn.setAttribute("aria-disabled", "false");
     return;
   }
   if (!isRenderCurrent(context) || btn.dataset.kdWatchIdentity !== identity) return;
   renderPawWatchState(btn, !!response.watched);
   btn.dataset.kdInitialized = "true";
   KDComponents.setBusyState(btn, false);
-  btn.setAttribute("aria-disabled", "false");
 
   btn.onclick = async (event) => {
     event.preventDefault();
@@ -78,8 +78,8 @@ async function addPawWatchButton(context) {
     const operationToken = String(++pawWatchOperationSequence);
     btn.dataset.kdWatchOperation = operationToken;
     delete btn.dataset.kdWatchReset;
+    btn.dataset.status = "SENDING";
     KDComponents.setBusyState(btn, true);
-    btn.setAttribute("aria-disabled", "true");
     btn.textContent = KDI18n.get("statusProcessing");
     try {
       const result = await safeSendMessage(
@@ -93,13 +93,14 @@ async function addPawWatchButton(context) {
     } catch (error) {
       if (isExtensionContextInvalidatedError(error)) return;
       if (btn.dataset.kdWatchIdentity !== identity || btn.dataset.kdWatchOperation !== operationToken) return;
+      btn.dataset.status = "ERROR";
       btn.textContent = KDI18n.get("statusFailedDecorated");
       btn.title = boundedDisplayText(getErrorMessage(error), KDI18n.get("statusFailedDecorated"));
       btn.setAttribute("aria-label", btn.title);
       const resetToken = `${operationToken}:reset`;
       btn.dataset.kdWatchReset = resetToken;
       setTimeout(() => {
-        if (btn.dataset.kdWatchIdentity !== identity || btn.dataset.kdWatchReset !== resetToken) return;
+        if (btn.isConnected === false || btn.dataset.kdWatchIdentity !== identity || btn.dataset.kdWatchReset !== resetToken) return;
         delete btn.dataset.kdWatchReset;
         renderPawWatchState(btn, previous);
       }, 1800);
@@ -107,7 +108,6 @@ async function addPawWatchButton(context) {
       if (btn.dataset.kdWatchIdentity === identity && btn.dataset.kdWatchOperation === operationToken) {
         delete btn.dataset.kdWatchOperation;
         KDComponents.setBusyState(btn, false);
-        btn.setAttribute("aria-disabled", "false");
       }
     }
   };
@@ -181,7 +181,9 @@ function addPawPageFetchButton() {
       ackText: KDI18n.get("statusSending"),
       total: entries.length,
       renderProgress: ({ btn: progressBtn, message, state }) => {
-        progressBtn.title = KDI18n.get("sendingCount", [message.sentCount || 0, state.total]);
+        const label = KDI18n.get("sendingCount", [message.sentCount || 0, state.total]);
+        progressBtn.textContent = label;
+        progressBtn.title = label;
       },
     });
   };

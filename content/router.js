@@ -58,7 +58,7 @@
   function nodeHasSelector(node, selector) {
     if (!isElement(node) || !selector) return false;
     try {
-      return node.matches(selector) || !!node.querySelector(selector);
+      return node.matches(selector) || (node.childElementCount !== 0 && !!node.querySelector(selector));
     } catch (e) {
       return false;
     }
@@ -66,6 +66,13 @@
 
   function isOwnInjectedNode(node) {
     if (!isElement(node)) return false;
+    if (typeof node.getAttribute === "function") {
+      return (
+        node.getAttribute("data-batch-download") === "true" ||
+        node.getAttribute("data-kd-watch") === "true" ||
+        node.getAttribute("data-kd-flag") === "true"
+      );
+    }
     try {
       return node.matches(
         '[data-batch-download="true"], [data-kd-watch="true"], [data-kd-flag="true"]'

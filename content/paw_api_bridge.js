@@ -46,7 +46,8 @@
       }
       return body;
     }
-    let bytes = new Uint8Array(Math.min(maxResponseBytes, 64 * 1024));
+    const decoder = new TextDecoder();
+    const parts = [];
     let received = 0;
     try {
       while (true) {
@@ -57,20 +58,13 @@
           try { await reader.cancel(); } catch (error) { /* preserve the size error */ }
           throw new Error('Pawchive API response is too large for the extension bridge');
         }
-        const required = received + chunk.byteLength;
-        if (required > bytes.byteLength) {
-          let capacity = bytes.byteLength;
-          while (capacity < required) {
-            capacity = Math.min(maxResponseBytes, Math.max(required, capacity * 2));
-          }
-          const grown = new Uint8Array(capacity);
-          grown.set(bytes.subarray(0, received));
-          bytes = grown;
-        }
-        bytes.set(chunk, received);
-        received = required;
+        received += chunk.byteLength;
+        const decoded = decoder.decode(chunk, { stream: true });
+        if (decoded) parts.push(decoded);
       }
-      return new TextDecoder().decode(bytes.subarray(0, received));
+      const tail = decoder.decode();
+      if (tail) parts.push(tail);
+      return parts.join('');
     } finally {
       reader.releaseLock?.();
     }
