@@ -249,7 +249,7 @@ unsafe fn track_at(
             (point.x, point.y),
             window.theme().ok() == Some(tauri::Theme::Dark),
             visible_owner,
-            actions,
+            (actions, english),
             cancelled,
             || composition_model(actions, english),
         ) {
@@ -681,6 +681,7 @@ mod tests {
         let actions = ["new-task".to_string(), "open-downloads".to_string()];
         let english = super::composition_model(&actions, true).unwrap();
         let chinese = super::composition_model(&actions, false).unwrap();
+        assert_ne!(english.items[0].label, chinese.items[0].label);
         assert!((200.0..320.0).contains(&english.width), "{}", english.width);
         assert!((200.0..320.0).contains(&chinese.width), "{}", chinese.width);
         english.validate().unwrap();

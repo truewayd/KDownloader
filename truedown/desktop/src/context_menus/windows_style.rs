@@ -283,10 +283,8 @@ pub unsafe fn attach(
         return Err("Menu drawing resources unavailable".into());
     }
     for action in actions {
-        let (label, shortcut) = super::localized_label(action, english)
-            .ok_or("Unavailable menu action")?
-            .split_once('\t')
-            .unwrap_or((super::localized_label(action, english).unwrap(), ""));
+        let text = super::localized_label(action, english).ok_or("Unavailable menu action")?;
+        let (label, shortcut) = text.split_once('\t').unwrap_or((text, ""));
         style.items.push(Item {
             label: label.encode_utf16().collect(),
             shortcut: shortcut.encode_utf16().collect(),

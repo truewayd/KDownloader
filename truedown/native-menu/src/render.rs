@@ -30,13 +30,15 @@ fn ink(r: u8, g: u8, b: u8, a: f32) -> D2D1_COLOR_F {
 /// Measure with the same DirectWrite formats used to draw the popup. These are
 /// logical pixels; the host applies the destination monitor's DPI exactly once.
 pub fn fit_width(model: &mut Model) -> Result<()> {
-    let mut probe = model.clone();
-    probe.width = 640.;
-    let (labels, _, _) = unsafe { Renderer::layouts(&probe)? };
+    let (write, text) = unsafe { Renderer::label_format()? };
     let mut width: f32 = 200.;
-    for (item, layout) in model.items.iter().zip(labels) {
+    let mut buffer = Vec::new();
+    for item in &model.items {
+        buffer.clear();
+        buffer.extend(item.label.encode_utf16());
         let mut metrics = DWRITE_TEXT_METRICS::default();
         unsafe {
+            let layout = write.CreateTextLayout(&buffer, &text, 640., model.row_height)?;
             layout.GetMetrics(&mut metrics)?;
         }
         width = width.max(
@@ -60,7 +62,7 @@ pub struct Renderer {
     selection_brush: CompositionColorBrush,
     labels: Vec<IDWriteTextLayout>,
     icons: Vec<Option<IDWriteTextLayout>>,
-    shortcuts: Vec<IDWriteTextLayout>,
+    shortcuts: Vec<Option<IDWriteTextLayout>>,
     model: Model,
     brushes: [Option<CompositionSurfaceBrush>; 2],
     marker: bool,
@@ -126,13 +128,7 @@ impl Renderer {
             selected: None,
         })
     }
-    unsafe fn layouts(
-        model: &Model,
-    ) -> Result<(
-        Vec<IDWriteTextLayout>,
-        Vec<Option<IDWriteTextLayout>>,
-        Vec<IDWriteTextLayout>,
-    )> {
+    unsafe fn label_format() -> Result<(IDWriteFactory, IDWriteTextFormat)> {
         let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
         let text = write.CreateTextFormat(
             w!("Microsoft YaHei UI"),
@@ -145,6 +141,16 @@ impl Renderer {
         )?;
         text.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
         text.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        Ok((write, text))
+    }
+    unsafe fn layouts(
+        model: &Model,
+    ) -> Result<(
+        Vec<IDWriteTextLayout>,
+        Vec<Option<IDWriteTextLayout>>,
+        Vec<Option<IDWriteTextLayout>>,
+    )> {
+        let (write, text) = Self::label_format()?;
         let icon = write.CreateTextFormat(
             w!("Segoe MDL2 Assets"),
             None,
@@ -168,23 +174,22 @@ impl Renderer {
         shortcut_format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
         shortcut_format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING)?;
         shortcut_format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-        let mut labels = vec![];
-        let mut icons = vec![];
-        let mut shortcuts = vec![];
+        let mut labels = Vec::with_capacity(model.items.len());
+        let mut icons = Vec::with_capacity(model.items.len());
+        let mut shortcuts = Vec::with_capacity(model.items.len());
+        let mut buffer = Vec::new();
         for item in &model.items {
             let label_width = model.width - 60. - if item.shortcut.is_empty() { 0. } else { 84. };
-            labels.push(write.CreateTextLayout(
-                &item.label.encode_utf16().collect::<Vec<_>>(),
-                &text,
-                label_width,
-                model.row_height,
-            )?);
-            shortcuts.push(write.CreateTextLayout(
-                &item.shortcut.encode_utf16().collect::<Vec<_>>(),
-                &shortcut_format,
-                80.,
-                model.row_height,
-            )?);
+            buffer.clear();
+            buffer.extend(item.label.encode_utf16());
+            labels.push(write.CreateTextLayout(&buffer, &text, label_width, model.row_height)?);
+            shortcuts.push(if item.shortcut.is_empty() {
+                None
+            } else {
+                buffer.clear();
+                buffer.extend(item.shortcut.encode_utf16());
+                Some(write.CreateTextLayout(&buffer, &shortcut_format, 80., model.row_height)?)
+            });
             icons.push(match &item.icon {
                 Icon::Glyph(glyph) => {
                     Some(write.CreateTextLayout(&[*glyph], &icon, 20., model.row_height)?)
@@ -356,15 +361,17 @@ impl Renderer {
                         None,
                     );
                 }
-                dc.DrawTextLayout(
-                    Vector2 {
-                        X: self.model.width - 96.,
-                        Y: self.model.tops[i],
-                    },
-                    &self.shortcuts[i],
-                    &muted,
-                    D2D1_DRAW_TEXT_OPTIONS_NONE,
-                );
+                if let Some(shortcut) = &self.shortcuts[i] {
+                    dc.DrawTextLayout(
+                        Vector2 {
+                            X: self.model.width - 96.,
+                            Y: self.model.tops[i],
+                        },
+                        shortcut,
+                        &muted,
+                        D2D1_DRAW_TEXT_OPTIONS_NONE,
+                    );
+                }
             }
             let line = dc.CreateSolidColorBrush(
                 &if dark {

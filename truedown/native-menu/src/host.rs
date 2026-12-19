@@ -133,7 +133,7 @@ struct Host {
     surface: CompositionVisualSurface,
     shadow: DropShadow,
     renderer: Option<Renderer>,
-    key: Vec<String>,
+    key: (Vec<String>, bool),
     dpi: f32,
     material: Option<(bool, bool)>,
     settings: UISettings,
@@ -245,7 +245,7 @@ impl Host {
                 surface,
                 shadow,
                 renderer: None,
-                key: vec![],
+                key: (vec![], false),
                 dpi: 0.,
                 material: None,
                 settings,
@@ -260,13 +260,13 @@ impl Host {
     unsafe fn prepare(
         &mut self,
         owner: HWND,
-        key: &[String],
+        key: (&[String], bool),
         make: impl FnOnce() -> std::result::Result<Model, String>,
         point: POINT,
         dark: bool,
     ) -> std::result::Result<(), String> {
-        // Cache identity comes only from the native allowlisted action sequence.
-        let changed = self.key != key || self.renderer.is_none();
+        // The same allowlisted actions have different labels and widths after a language switch.
+        let changed = (self.key.0.as_slice(), self.key.1) != key || self.renderer.is_none();
         if changed {
             let model = make()?;
             model.validate().map_err(|e| e.to_string())?;
@@ -278,7 +278,8 @@ impl Host {
                         .map_err(|e| e.to_string())?,
                 );
             }
-            self.key = key.to_vec();
+            key.0.clone_into(&mut self.key.0);
+            self.key.1 = key.1;
         }
         self.place(owner, point, dark, changed)
             .map_err(|e| e.to_string())
@@ -389,7 +390,7 @@ pub unsafe fn track(
     point: (i32, i32),
     dark: bool,
     visible_owner: bool,
-    key: &[String],
+    key: (&[String], bool),
     cancelled: &AtomicBool,
     make: impl FnOnce() -> std::result::Result<Model, String>,
 ) -> std::result::Result<Option<usize>, String> {
