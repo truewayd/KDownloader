@@ -69,10 +69,14 @@ type Snapshot struct {
 	Settings
 	DeviceID      string      `json:"deviceId"`
 	Receiving     bool        `json:"receiving"`
+	TransferPort  uint16      `json:"transferPort,omitempty"`
+	DiscoveryPort uint16      `json:"discoveryPort,omitempty"`
 	ListenerError bool        `json:"listenerError"`
 	Pending       int         `json:"pending"`
 	Jobs          []JobStatus `json:"jobs"`
 }
+
+var ErrReceivePortsUnavailable = errors.New("LAN receiver port pairs unavailable")
 
 type Service struct {
 	mu                   sync.Mutex
@@ -198,7 +202,7 @@ func (s *Service) SetSettings(settings Settings) error {
 		started, err = s.startReceiver()
 		if err != nil {
 			s.listenerError = s.settings.Mode == ModeReceive
-			return errors.New("could not open LAN transfer ports (TCP 15152 and UDP 15153)")
+			return err
 		}
 	}
 	if err := writeJSON(s.configFile, settings); err != nil {
@@ -232,6 +236,9 @@ func (s *Service) Snapshot() Snapshot {
 	view := Snapshot{
 		Settings: s.settings, DeviceID: s.identity.id, Jobs: []JobStatus{},
 		Receiving: s.receiver != nil, ListenerError: s.listenerError,
+	}
+	if s.receiver != nil {
+		view.TransferPort, view.DiscoveryPort = s.receiver.ports.transfer, s.receiver.ports.discovery
 	}
 	for _, entry := range s.jobs {
 		if entry.ID != "" {

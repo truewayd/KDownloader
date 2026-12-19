@@ -37,7 +37,7 @@ try {
       "/settings/task-defaults": { revision: 1, values: {} },
       "/settings/runtime": { concurrentDownloads: 3, globalDownloadLimitBps: 0 },
       "/settings/lan-transfer": { mode: "local", deviceId: "a".repeat(64), peerId: "", address: "", pending: 0, jobs: [] },
-      "/settings/lan-transfer/discover": [{ id: "b".repeat(64), name: "Fixture receiver", address: "192.168.1.40" }],
+      "/settings/lan-transfer/discover": [{ id: "b".repeat(64), name: "Fixture receiver", address: "192.168.1.40", port: 18152 }],
       "/settings/download-rules": { enabled: true, filterMode: "project", dropboxMode: "direct", megaMode: "archive", excludedExtensions: null },
       "/settings/collection-layout": { layout: "module" },
       "/settings/file-groups": { revision: 1, groups: [
@@ -155,7 +155,7 @@ try {
       await page.locator("#lan-mode").selectOption("send");
       await page.locator("#lan-peer-id").fill("b".repeat(64));
       await page.locator("#lan-discover").click();
-      await page.waitForFunction(() => document.getElementById("lan-feedback").textContent.includes("192.168.1.40"));
+      await page.waitForFunction(() => document.getElementById("lan-feedback").textContent.includes("192.168.1.40:18152"));
       fixture["/settings/lan-transfer"].jobs = [{
         id: "c".repeat(32), peerId: "b".repeat(64), state: "received", count: 2,
         created: "2026-12-19T12:00:00Z", updated: "2026-12-19T12:01:00Z",

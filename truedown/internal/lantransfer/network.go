@@ -25,11 +25,19 @@ import (
 )
 
 const (
-	transferPort      = 15152
-	discoveryPort     = 15153
 	discoveryProtocol = "truedown-transfer/1"
 	discoveryBytes    = 256
 )
+
+type receiverPorts struct {
+	transfer  uint16
+	discovery uint16
+}
+
+var availableReceiverPorts = [...]receiverPorts{
+	{transfer: 15152, discovery: 15153},
+	{transfer: 18152, discovery: 18153},
+}
 
 type deviceIdentity struct {
 	id          string
@@ -155,6 +163,7 @@ type receiver struct {
 	server   *http.Server
 	udp      *net.UDPConn
 	listener net.Listener
+	ports    receiverPorts
 }
 
 func (r *receiver) close() {
@@ -163,14 +172,24 @@ func (r *receiver) close() {
 	_ = r.listener.Close()
 }
 
-func (s *Service) startReceiver() (*receiver, error) {
-	listener, err := net.Listen("tcp4", fmt.Sprintf(":%d", transferPort))
-	if err != nil {
-		return nil, err
+func openReceiverSockets(candidates []receiverPorts) (net.Listener, *net.UDPConn, receiverPorts, error) {
+	for _, ports := range candidates {
+		tcp, err := net.Listen("tcp4", fmt.Sprintf(":%d", ports.transfer))
+		if err != nil {
+			continue
+		}
+		udp, err := net.ListenUDP("udp4", &net.UDPAddr{Port: int(ports.discovery)})
+		if err == nil {
+			return tcp, udp, ports, nil
+		}
+		_ = tcp.Close()
 	}
-	udp, err := net.ListenUDP("udp4", &net.UDPAddr{Port: discoveryPort})
+	return nil, nil, receiverPorts{}, ErrReceivePortsUnavailable
+}
+
+func (s *Service) startReceiver() (*receiver, error) {
+	listener, udp, ports, err := openReceiverSockets(availableReceiverPorts[:])
 	if err != nil {
-		_ = listener.Close()
 		return nil, err
 	}
 	server := &http.Server{
@@ -199,8 +218,8 @@ func (s *Service) startReceiver() (*receiver, error) {
 		},
 	}
 	go func() { _ = server.Serve(tls.NewListener(listener, config)) }()
-	go s.advertise(udp)
-	return &receiver{server: server, udp: udp, listener: listener}, nil
+	go s.advertise(udp, ports.transfer)
+	return &receiver{server: server, udp: udp, listener: listener, ports: ports}, nil
 }
 
 func (s *Service) receive(w http.ResponseWriter, r *http.Request) {
@@ -234,6 +253,7 @@ type Peer struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Address string `json:"address"`
+	Port    uint16 `json:"port"`
 }
 
 type discoveryReply struct {
@@ -241,9 +261,23 @@ type discoveryReply struct {
 	Query    string `json:"query"`
 	ID       string `json:"id"`
 	Name     string `json:"name"`
+	Port     uint16 `json:"port"`
 }
 
-func (s *Service) advertise(conn *net.UDPConn) {
+func discoveryTransferPort(source, advertised uint16) uint16 {
+	primary := availableReceiverPorts[0]
+	if source == primary.discovery && advertised == 0 {
+		return primary.transfer
+	}
+	for _, ports := range availableReceiverPorts {
+		if source == ports.discovery && advertised == ports.transfer {
+			return ports.transfer
+		}
+	}
+	return 0
+}
+
+func (s *Service) advertise(conn *net.UDPConn, transferPort uint16) {
 	name, _ := os.Hostname()
 	name = strings.Map(func(r rune) rune {
 		if unicode.IsLetter(r) || unicode.IsNumber(r) || strings.ContainsRune(" .-_", r) {
@@ -275,7 +309,7 @@ func (s *Service) advertise(conn *net.UDPConn) {
 		if !onLAN(addr.Addr().String(), networks) {
 			continue
 		}
-		data, err := json.Marshal(discoveryReply{Protocol: discoveryProtocol, Query: query, ID: s.identity.id, Name: name})
+		data, err := json.Marshal(discoveryReply{Protocol: discoveryProtocol, Query: query, ID: s.identity.id, Name: name, Port: transferPort})
 		if err == nil && len(data) <= discoveryBytes {
 			_, _ = conn.WriteToUDPAddrPort(data, addr)
 		}
@@ -311,8 +345,10 @@ func (s *Service) discover(ctx context.Context, target string) ([]Peer, error) {
 		for bit := prefix.Bits(); bit < 32; bit++ {
 			broadcast[bit/8] |= 1 << (7 - bit%8)
 		}
-		_, err := conn.WriteToUDPAddrPort(packet, netip.AddrPortFrom(netip.AddrFrom4(broadcast), discoveryPort))
-		sent = sent || err == nil
+		for _, ports := range availableReceiverPorts {
+			_, err := conn.WriteToUDPAddrPort(packet, netip.AddrPortFrom(netip.AddrFrom4(broadcast), ports.discovery))
+			sent = sent || err == nil
+		}
 	}
 	if !sent {
 		return nil, errors.New("could not send LAN discovery")
@@ -325,12 +361,16 @@ func (s *Service) discover(ctx context.Context, target string) ([]Peer, error) {
 			break
 		}
 		var reply discoveryReply
-		if count > discoveryBytes || !onLAN(address.Addr().String(), networks) || address.Port() != discoveryPort ||
+		if count > discoveryBytes || !onLAN(address.Addr().String(), networks) ||
 			json.Unmarshal(buffer[:count], &reply) != nil || reply.Protocol != discoveryProtocol || reply.Query != query ||
 			!validID(reply.ID, sha256.Size) || reply.ID == s.identity.id || len(reply.Name) > 64 {
 			continue
 		}
-		peer := Peer{ID: reply.ID, Name: reply.Name, Address: address.Addr().String()}
+		port := discoveryTransferPort(address.Port(), reply.Port)
+		if port == 0 {
+			continue
+		}
+		peer := Peer{ID: reply.ID, Name: reply.Name, Address: address.Addr().String(), Port: port}
 		if target != "" && peer.ID == target {
 			return []Peer{peer}, nil
 		}
@@ -344,24 +384,38 @@ func (s *Service) discover(ctx context.Context, target string) ([]Peer, error) {
 
 func (s *Service) deliver(ctx context.Context, settings Settings, entry job) (string, string) {
 	address := settings.Address
+	ports := []uint16{availableReceiverPorts[0].transfer, availableReceiverPorts[1].transfer}
 	if address == "" {
 		peers, err := s.discover(ctx, settings.PeerID)
 		if err != nil || len(peers) == 0 {
 			return "pending", "offline"
 		}
 		address = peers[0].Address
+		ports = []uint16{peers[0].Port}
 	}
 	if !onLAN(address, localNetworks()) {
 		return "pending", "offline"
 	}
-	target := net.JoinHostPort(address, strconv.Itoa(transferPort))
-	return s.deliverHTTPS(ctx, target, settings.PeerID, entry)
+	return s.deliverToPorts(ctx, address, settings.PeerID, entry, ports)
+}
+
+func (s *Service) deliverToPorts(ctx context.Context, address, peerID string, entry job, ports []uint16) (string, string) {
+	for _, port := range ports {
+		target := net.JoinHostPort(address, strconv.Itoa(int(port)))
+		state, reason := s.deliverHTTPS(ctx, target, peerID, entry)
+		if reason != "connection" || ctx.Err() != nil {
+			return state, reason
+		}
+	}
+	return "pending", "connection"
 }
 
 func (s *Service) deliverHTTPS(ctx context.Context, target, peerID string, entry job) (string, string) {
 	transport := &http.Transport{
 		DisableKeepAlives:      true,
 		MaxResponseHeaderBytes: 4096,
+		DialContext:            (&net.Dialer{Timeout: 1500 * time.Millisecond}).DialContext,
+		TLSHandshakeTimeout:    2 * time.Second,
 		TLSClientConfig: &tls.Config{
 			MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{s.identity.certificate},
 			// The device fingerprint exchanged out of band is the trust anchor.

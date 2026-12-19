@@ -5,6 +5,8 @@ const lanSave = document.getElementById("lan-save");
 const lanDiscover = document.getElementById("lan-discover");
 const lanFeedback = document.getElementById("lan-feedback");
 const lanJobs = document.getElementById("lan-jobs");
+const lanActivePorts = document.getElementById("lan-active-ports");
+const lanPortsUnavailable = "无法启动接收服务，两组端口均不可用。请检查 TCP 15152 与 UDP 15153，或 TCP 18152 与 UDP 18153。";
 let lanTimer, lanSnapshot, lanReading = false, lanWriting = false;
 let lanJobSignature = "";
 let lanMutation = 0;
@@ -65,9 +67,12 @@ function applyLANState(value, resetForm) {
   }
   document.getElementById("lan-device-id").value = value.deviceId;
   const status = document.getElementById("lan-state");
-  status.textContent = value.listenerError ? "接收服务启动失败，请检查 TCP 15152 和 UDP 15153。" :
+  status.textContent = value.listenerError ? lanPortsUnavailable :
     value.receiving ? (value.peerId ? "接收服务已启动。" : "可被发现，等待填写发送设备配对码。") :
     value.mode === "send" ? "新 HTTP(S) 任务将进入转发队列。" : "";
+  lanActivePorts.hidden = !value.receiving || !value.transferPort || !value.discoveryPort;
+  lanActivePorts.textContent = lanActivePorts.hidden ? "" :
+    TrueDownI18n.format("任务接收 TCP {0}，设备发现 UDP {1}。", value.transferPort, value.discoveryPort);
   const receipts = document.getElementById("lan-receipts");
   receipts.hidden = !value.jobs.length;
   const signature = JSON.stringify([value.mode, value.peerId, TrueDownI18n.language, value.jobs]);
@@ -117,7 +122,12 @@ async function writeLANState(path, body, button, errorMessage, resetForm = false
     });
     applyLANState(value, resetForm);
     lanFeedback.textContent = resetForm ? "局域网设置已保存。" : "已取消后续重试。";
-  } catch {
+  } catch (error) {
+    if (resetForm && error.message === "LAN_RECEIVE_PORTS_UNAVAILABLE") {
+      errorMessage = lanPortsUnavailable;
+    } else if (resetForm && error.message === "enter a private IPv4 address") {
+      errorMessage = "接收设备地址应为私有 IPv4，不带端口，例如 192.168.1.6。";
+    }
     lanFeedback.textContent = errorMessage;
   } finally {
     if (resetForm) fields.forEach((field) => { field.disabled = false; });
@@ -137,7 +147,7 @@ lanSave.addEventListener("click", () => {
     return;
   }
   writeLANState("/settings/lan-transfer", { mode: lanMode.value, peerId, address: lanAddress.value.trim() },
-    lanSave, "无法保存局域网设置，请检查地址或接收端口。", true);
+    lanSave, "无法保存局域网设置，请重试。", true);
 });
 lanDiscover.addEventListener("click", async () => {
   const peerId = lanPeer.value.trim().toLowerCase();
@@ -152,7 +162,7 @@ lanDiscover.addEventListener("click", async () => {
     if (lanMode.value !== "send" || lanPeer.value.trim().toLowerCase() !== peerId) return;
     const peer = peers.find((candidate) => candidate.id === peerId);
     lanFeedback.textContent = peer
-      ? TrueDownI18n.format("发现接收设备 {0}（{1}）。", peer.name || "TrueDown", peer.address)
+      ? TrueDownI18n.format("发现接收设备 {0}（{1}:{2}）。", peer.name || "TrueDown", peer.address, peer.port)
       : "未发现配对设备，可手动填写接收设备的 IPv4 地址。";
   } catch {
     lanFeedback.textContent = "局域网发现暂时不可用。";

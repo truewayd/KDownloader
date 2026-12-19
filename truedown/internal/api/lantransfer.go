@@ -24,6 +24,10 @@ func registerLANTransfer(mux *http.ServeMux, dm *downloader.Manager, relay *lant
 				return
 			}
 			if err := relay.SetSettings(settings); err != nil {
+				if errors.Is(err, lantransfer.ErrReceivePortsUnavailable) {
+					http.Error(w, "LAN_RECEIVE_PORTS_UNAVAILABLE", http.StatusConflict)
+					return
+				}
 				writeLANImportError(w, err)
 				return
 			}

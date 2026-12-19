@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -25,6 +27,52 @@ func TestLANAddressMustBeOnLinkAndBelongToAnotherDevice(t *testing.T) {
 	}
 	if !onLAN("192.168.1.20", networks) {
 		t.Error("rejected another device on the local subnet")
+	}
+}
+
+func TestReceiverFallsBackWhenEitherPortIsUnavailable(t *testing.T) {
+	blockedTCP, err := net.Listen("tcp4", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blockedTCP.Close()
+	blockedUDP, err := net.ListenUDP("udp4", &net.UDPAddr{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blockedUDP.Close()
+
+	firstTCPPort := uint16(blockedTCP.Addr().(*net.TCPAddr).Port)
+	firstUDPPort := uint16(blockedUDP.LocalAddr().(*net.UDPAddr).Port)
+	if _, _, _, err := openReceiverSockets([]receiverPorts{{transfer: firstTCPPort}, {discovery: firstUDPPort}}); !errors.Is(err, ErrReceivePortsUnavailable) {
+		t.Fatalf("blocked port pairs error=%v", err)
+	}
+	for _, unavailable := range []receiverPorts{{transfer: firstTCPPort}, {discovery: firstUDPPort}} {
+		tcp, udp, ports, err := openReceiverSockets([]receiverPorts{unavailable, {}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tcp.Close()
+		udp.Close()
+		if ports != (receiverPorts{}) {
+			t.Fatalf("used unavailable ports %+v", ports)
+		}
+	}
+}
+
+func TestDiscoveryReplySelectsKnownPortPair(t *testing.T) {
+	for _, test := range []struct{ source, advertised, want uint16 }{
+		{15153, 0, 15152},
+		{15153, 15152, 15152},
+		{18153, 18152, 18152},
+		{18153, 0, 0},
+		{18153, 15152, 0},
+		{15153, 18152, 0},
+		{18153, 18151, 0},
+	} {
+		if got := discoveryTransferPort(test.source, test.advertised); got != test.want {
+			t.Errorf("UDP %d advertised TCP %d: got %d, want %d", test.source, test.advertised, got, test.want)
+		}
 	}
 }
 
@@ -88,5 +136,14 @@ func TestPairedTLSDeliveryRequiresMatchingReceipt(t *testing.T) {
 	wrongReceipt.Store(false)
 	if state, reason := service.deliverHTTPS(ctx, target, receiver.id, entry); state != "received" {
 		t.Fatalf("matching receipt did not settle delivery: state=%s reason=%s", state, reason)
+	}
+	unavailable := httptest.NewServer(http.NotFoundHandler())
+	defer unavailable.Close()
+	ports := []uint16{
+		uint16(unavailable.Listener.Addr().(*net.TCPAddr).Port),
+		uint16(server.Listener.Addr().(*net.TCPAddr).Port),
+	}
+	if state, reason := service.deliverToPorts(ctx, "127.0.0.1", receiver.id, entry, ports); state != "received" {
+		t.Fatalf("manual address did not reach the paired alternate port: state=%s reason=%s", state, reason)
 	}
 }
