@@ -12,6 +12,7 @@ const trueDownBaseline = await read("truedown/web/ui-baseline.css");
 
 const [
   popupHtml,
+  popupSource,
   settingsHtml,
   popupCss,
   settingsCss,
@@ -39,6 +40,7 @@ const [
   trueDownLogo,
 ] = await Promise.all([
   read("popup/popup.html"),
+  read("popup/popup.js"),
   read("settings.html"),
   read("popup/popup.css"),
   read("settings.css"),
@@ -68,8 +70,8 @@ const [
 
 test("extension pages use one component and icon layer", () => {
   assert.match(popupHtml, /\.\.\/shared\/ui\.css/);
-  assert.match(popupHtml, /\.\.\/shared\/components\.js/);
-  assert.match(popupHtml, /\.\.\/shared\/ui\.js/);
+  assert.match(popupHtml, /<script src="bootstrap\.js"><\/script>/);
+  assert.match(popupSource, /import "\.\.\/shared\/components\.js";\s*import "\.\.\/shared\/ui\.js";/);
   assert.match(settingsHtml, /shared\/ui\.css/);
   assert.match(settingsHtml, /shared\/components\.js/);
   assert.match(settingsHtml, /shared\/ui\.js/);

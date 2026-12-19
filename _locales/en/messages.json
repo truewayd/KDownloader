@@ -19,6 +19,9 @@
   "popupTitle": {
     "message": "KDownloader"
   },
+  "popupLoadFailed": {
+    "message": "Could not load popup controls"
+  },
   "settingsPageTitle": {
     "message": "KDownloader Settings"
   },

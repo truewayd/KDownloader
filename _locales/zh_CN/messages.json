@@ -19,6 +19,9 @@
   "popupTitle": {
     "message": "KDownloader"
   },
+  "popupLoadFailed": {
+    "message": "弹窗控件加载失败"
+  },
   "settingsPageTitle": {
     "message": "KDownloader 设置"
   },

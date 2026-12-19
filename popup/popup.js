@@ -1,3 +1,8 @@
+import "../shared/i18n.js";
+import "../shared/components.js";
+import "../shared/ui.js";
+import "./search.js";
+
 const STORAGE_VERSION_KEY = "version";
 const BACKEND_CONFIG_KEY = "backendConfig";
 const GIST_CONFIG_KEY = "gistConfig";
