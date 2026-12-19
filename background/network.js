@@ -107,7 +107,7 @@ function isSharedApiUrl(url) {
       && !parsed.username
       && !parsed.password
       && !parsed.port
-      && API.HOSTS.includes(parsed.hostname.toLowerCase())
+      && (API.HOSTS.includes(parsed.hostname.toLowerCase()) || parsed.origin === API.CUMST_ORIGIN)
       && (parsed.pathname === API.API_PREFIX || parsed.pathname.startsWith(`${API.API_PREFIX}/`));
   } catch (error) {
     return false;
@@ -607,6 +607,7 @@ function trustedCookieUrl(value) {
   const url = new URL(value);
   const host = url.hostname.toLowerCase();
   const root = host === PAW.HOST || host === PAW.FILE_HOST ? PAW.HOST
+    : url.origin === API.CUMST_ORIGIN || url.origin === API.CUMST_CDN ? API.CUMST_HOST
     : [...API.HOSTS, API.COOMERFANS_HOST].find(domain => host === domain || host.endsWith(`.${domain}`));
   if (url.protocol !== 'https:' || url.username || url.password || url.port || !root) {
     throw new Error('Refusing to export cookies for an unexpected domain');

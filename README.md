@@ -27,7 +27,8 @@ KDownloader is a dependency-free Chrome Manifest V3 extension for discovering, c
 
 ### Highlights
 
-- Adds shared post, creator, page, and favorites actions to Kemono, Coomer, Pawchive, and CoomerFans pages.
+- Adds post and creator downloads to Kemono, Coomer, Pawchive, Cum.st, and CoomerFans, with favorites flags on Kemono and Coomer.
+- For Cum.st, search from the popup or paste `https://cum.st/creators/<service>/<id>` into Creator Fetch for incremental, full, or links-only processing (up to 10,000 posts). The page action uses the displayed creator's post cards. Matching Coomer posts share download history. Watch and DMs remain Pawchive-only.
 - Provides Creator Fetch modes for incremental downloads, full fetches, external-link exports, and Pawchive DM exports.
 - Tracks download history in IndexedDB with paged export and chunked, duplicate-safe import.
 - Watches Pawchive creators for updates and supports manual or scheduled checks.

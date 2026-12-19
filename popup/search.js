@@ -3,6 +3,7 @@
         pawchive: "https://pawchive.pw",
         kemono: "https://kemono.cr",
         coomer: "https://coomer.st",
+        cumst: "https://cum.st",
         coomerfans: "https://coomerfans.com",
     });
 
@@ -11,6 +12,11 @@
         const normalizedQuery = String(query || "").trim();
         if (!origin || !normalizedQuery || normalizedQuery.length > 512) return null;
 
+        if (site === "cumst") {
+            const url = new URL("/creators", origin);
+            url.searchParams.set("cq", normalizedQuery);
+            return url.href;
+        }
         const url = new URL(site === "coomerfans" ? "/" : "/artists", origin);
         url.searchParams.set("q", normalizedQuery);
         if (site !== "coomerfans") url.searchParams.set("sort_by", "favorited");
@@ -25,6 +31,13 @@
             if (url.protocol !== "https:" || url.username || url.password || url.port) return null;
             const host = url.hostname.toLowerCase();
             const parts = url.pathname.split("/").filter(Boolean);
+            if (host === "cum.st") {
+                const match = /^\/creators\/([a-z0-9_-]{1,64})\/([^/]{1,512})\/?$/i.exec(url.pathname);
+                if (!match) return null;
+                const userId = decodeURIComponent(match[2]);
+                if (!/^[\w.@-]{1,512}$/.test(userId)) return null;
+                return { origin: url.origin, host, service: match[1].toLowerCase(), userId };
+            }
 
             if ((host === "coomerfans.com" || host.endsWith(".coomerfans.com")) &&
                 parts[0] === "u" && (parts.length === 3 || parts.length === 4) &&

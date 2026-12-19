@@ -43,7 +43,12 @@ const pawchiveUrl = asModuleUrl(`
     return globalThis.__pawMediaTasks || [{ url: 'https://file.pawchive.pw/data/mock.jpg', fileName: 'mock.jpg', type: 'file' }];
   }
 `);
+const cumstUrl = asModuleUrl((await readFile(path.join(root, 'background', 'cumst.js'), 'utf8'))
+  .replace("'./network.js'", `'${networkUrl}'`)
+  .replace("'./constants.js'", `'${constantsUrl}'`)
+  .replace("'./util.js'", `'${utilUrl}'`));
 const downloadSource = (await readFile(path.join(root, 'background', 'download.js'), 'utf8'))
+  .replace("'./cumst.js'", `'${cumstUrl}'`)
   .replace(/from\s+['"]\.\/constants\.js['"]/, `from '${constantsUrl}'`)
   .replace(/from\s+['"]\.\/util\.js['"]/, `from '${utilUrl}'`)
   .replace(/from\s+['"]\.\/config\.js['"]/, `from '${configUrl}'`)
@@ -183,6 +188,39 @@ beforeEach(() => {
     retryCount: 0,
     apiKey: 't'.repeat(32),
   };
+});
+
+test('Cum.st prefers originals and scopes backend credentials to the canonical CDN', async () => {
+  const file = { storageKey: 'abc', variants: [{ name: 'thumb.jpg' }, { name: 'original.mp4' }], originalFilename: 'clip.mp4' };
+  globalThis.__apiResponse = { id: '42', creatorId: 'a', captionHtml: '<a href="https://example.org/link">link</a>',
+    attachments: [file, { url: 'https://e1.cum.st/media/abc/original.mp4' }] };
+  const calls = [];
+  globalThis.__fetchImplementation = async (_, options) => {
+    calls.push(JSON.parse(options.body));
+    return new Response('');
+  };
+  globalThis.__cookieString = 'site=value';
+  const start = () => download.startFullDownload('onlyfans', 'a', '42', '', 'https://cum.st/creators/onlyfans/a');
+  const result = await start();
+  assert.equal(result.success, true);
+  assert.deepEqual(result.externalLinks, ['https://example.org/link']);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].name, 'clip.mp4');
+  const { link, headers } = calls[0].downloadSource;
+  assert.equal(link, 'https://cdn.cum.st/media/abc/original.mp4');
+  assert.equal(globalThis.__cookieLookups[0].url, link);
+  assert.equal(headers.Cookie, 'site=value');
+  assert.equal(headers.Referer, 'https://cum.st/creators/onlyfans/a/post/42');
+  globalThis.__downloadRulesConfig = { enabled: true, filterMode: 'custom', excludedExtensions: ['mp4'] };
+  assert.equal((await start()).skippedByFilter, true);
+  for (const bad of [{ path: 'https://cdn.cum.st.evil.invalid/f' }, { storageKey: '..', mimeType: 'image/jpeg' },
+    { storageKey: 'k', variants: [{ name: 'thumb.jpg' }] }, { path: 'https://user@cdn.cum.st/x' }]) {
+    globalThis.__apiResponse.attachments = [bad];
+    await assert.rejects(start(), /Cum.st/);
+  }
+  globalThis.__apiResponse.id = '43';
+  await assert.rejects(start(), /Mismatched/);
+  assert.equal(calls.length, 1);
 });
 
 test('total backend failure returns pending tasks without silently using Chrome downloads', async () => {

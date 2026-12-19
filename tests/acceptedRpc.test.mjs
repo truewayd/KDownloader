@@ -33,22 +33,13 @@ globalThis.chrome = {
 };
 globalThis.__acceptedStartCalls = 0;
 
-const constantsUrl = asModuleUrl(`
-  export const API = {
-    HOSTS: ["coomer.st", "kemono.cr"],
-    COOMERFANS_HOST: "coomerfans.com",
-    COOMERFANS_ORIGIN: "https://coomerfans.com",
-    DEFAULT_ORIGIN: "https://kemono.cr",
-    API_PREFIX: "/api/v1",
-  };
-  export const PAW = { HOST: "pawchive.pw", HOSTS: ["pawchive.pw"], ORIGIN: "https://pawchive.pw" };
-`);
+const constantsUrl = asModuleUrl(await readFile(path.join(root, "background", "constants.js"), "utf8"));
 const utilUrl = asModuleUrl(`
   const UTIL = {
     hasUnpairedSurrogate() { return false; },
     normalizeCreatorFetchMode() { return globalThis.__acceptedCreatorMode || "default"; },
     extractExternalLinks(text) { return String(text || '').split(String.fromCharCode(10)).filter(line => line.startsWith('https://')); },
-    extractPostExternalLinks(post) { return post?.content ? [post.content] : []; },
+    extractPostExternalLinks(data) { const post = data?.post ?? data; return post?.content ? [post.content] : []; },
     filterExternalLinks(links) { return links; },
   };
   export default UTIL;
@@ -150,10 +141,15 @@ const linkHistoryUrl = asModuleUrl(`
   export async function writeLinkRecords() { return { count: 0 }; }
 `);
 
+const cumstUrl = asModuleUrl((await readFile(path.join(root, "background", "cumst.js"), "utf8"))
+  .replace("'./network.js'", `'${networkUrl}'`)
+  .replace("'./constants.js'", `'${constantsUrl}'`)
+  .replace("'./util.js'", `'${utilUrl}'`));
 const handlerSource = (await readFile(
   path.join(root, "background", "handlers", "downloadHandlers.js"),
   "utf8"
 ))
+  .replace('"../cumst.js"', `"${cumstUrl}"`)
   .replace(/from\s+["']\.\.\/notifications\.js["']/, `from "${notificationsUrl}"`)
   .replace(/from\s+["']\.\.\/constants\.js["']/, `from "${constantsUrl}"`)
   .replace(/from\s+["']\.\.\/util\.js["']/, `from "${utilUrl}"`)
@@ -526,6 +522,52 @@ async function waitForBatchCompletion(requestId) {
   }
   assert.fail("Batch did not emit its terminal completion");
 }
+
+test("Cum.st pages use returned offsets, deduplicate and reject an incomplete listing", async () => {
+  const origin = 'https://cum.st';
+  const urls = [];
+  try {
+    globalThis.__acceptedApiResponse = url => {
+      urls.push(url);
+      return { total: 3, posts: urls.length === 1 ? [{ id: '1' }] : [{ id: '1' }, { id: '2' }] };
+    };
+    assert.deepEqual(await fetchCreatorPosts(origin, 'onlyfans', 'a'), [{ id: '1' }, { id: '2' }]);
+    assert.deepEqual(urls, [0, 1].map(offset => origin + '/api/v1/onlyfans/user/a/posts?o=' + offset + '&n=50'));
+    globalThis.__acceptedApiResponse = () => ({ total: 4, posts: [] });
+    await assert.rejects(fetchCreatorPosts(origin, 'onlyfans', 'a'), /Invalid Cum.st/);
+    globalThis.__acceptedApiResponse = () => ({ total: 4, posts: [{ id: '1' }] });
+    await assert.rejects(fetchCreatorPosts(origin, 'onlyfans', 'a'), /did not advance/);
+  } finally {
+    globalThis.__acceptedApiResponse = null;
+  }
+});
+
+test("Cum.st only accepts main site senders and exports detail links without dispatching media", async () => {
+  const handlers = createDownloadHandlers();
+  const requestId = crypto.randomUUID();
+  const message = { service: 'onlyfans', userId: 'a', origin: 'https://cum.st', requestId };
+  handlers.startDownload({
+    message: { ...message, postId: '1' }, sender: { url: 'https://cdn.cum.st/' },
+    sendResponse(response) { assert.equal(response.success, false); },
+  });
+  const calls = globalThis.__acceptedStartCalls;
+  globalThis.__acceptedTabMessages = [];
+  globalThis.__acceptedCreatorMode = 'links';
+  globalThis.__acceptedApiResponse = url => url.endsWith('/post/1')
+    ? { id: '1', caption: 'https://example.com/full' }
+    : { total: 1, posts: [{ id: '1', captionText: 'short' }] };
+  try {
+    handlers['creator.fetch']({
+      message, sender: { url: 'chrome-extension://test-extension/popup/popup.html' },
+      sendResponse(value) { assert.equal(value.accepted, true); },
+    });
+    assert.equal((await waitForBatchCompletion(requestId)).result.success, true);
+    assert.equal(globalThis.__acceptedDispatchedLinkCount, 1);
+    assert.equal(globalThis.__acceptedStartCalls, calls);
+  } finally {
+    globalThis.__acceptedApiResponse = globalThis.__acceptedTabMessages = globalThis.__acceptedCreatorMode = null;
+  }
+});
 
 test("popup creator downloads preserve the validated Coomer origin for each post", async () => {
   globalThis.__acceptedTabMessages = [];

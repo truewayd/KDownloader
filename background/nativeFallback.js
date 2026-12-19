@@ -92,6 +92,7 @@ export function measureNativeFallbackRequest(request) {
 function isTrustedMediaUrl(url) {
   const host = url.hostname.toLowerCase();
   if (url.protocol !== 'https:' || url.username || url.password || url.port) return false;
+  if (url.origin === API.CUMST_CDN) return true;
   for (const trustedHost of TRUSTED_MEDIA_HOSTS) {
     if (host === trustedHost || host.endsWith(`.${trustedHost}`)) return true;
   }

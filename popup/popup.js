@@ -205,6 +205,7 @@ function notifyContentUpdate() {
     chrome.tabs.query({
         url: [
             "https://coomer.st/*",
+            "https://cum.st/*",
             "https://*.coomer.st/*",
             "https://kemono.cr/*",
             "https://*.kemono.cr/*",

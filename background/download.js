@@ -1,6 +1,7 @@
 // background/download.js - download orchestration (local chrome.downloads and backend forwarding)
 import { CONFIG, API, PAW } from './constants.js';
 import UTIL from './util.js';
+import { cumstPostUrl, fetchCumstPost } from './cumst.js';
 import { loadBackendConfig, loadDownloadRulesConfig, loadExternalLinkFilterConfig } from './config.js';
 import { handleAPIRequest, getCookies, getDownloadCookieContext, readLimitedResponseText } from './network.js';
 import {
@@ -54,6 +55,7 @@ function trustedMediaUrl(value) {
   try {
     const url = new URL(String(value || ''));
     if (url.protocol !== 'https:' || url.username || url.password || url.port) return false;
+    if (url.origin === API.CUMST_CDN) return true;
     const host = url.hostname.toLowerCase();
     for (const trustedHost of TRUSTED_MEDIA_HOSTS) {
       if (host === trustedHost || host.endsWith(`.${trustedHost}`)) return true;
@@ -70,6 +72,7 @@ function isSameSiteFamily(taskUrl, origin, precomputedOriginHost = '') {
     const originHost = precomputedOriginHost || new URL(origin).hostname.toLowerCase();
     const taskHost = task.hostname.toLowerCase();
     if (task.protocol !== 'https:') return false;
+    if (originHost === API.CUMST_HOST) return task.origin === API.CUMST_CDN;
     if (originHost === PAW.HOST) {
       return taskHost === PAW.HOST || taskHost === PAW.FILE_HOST;
     }
@@ -944,8 +947,8 @@ export async function startFullDownload(service, userId, postId, path, senderUrl
     if (senderUrl) {
       const su = new URL(senderUrl);
       const host = su.hostname.toLowerCase();
-      if (host === API.HOSTS[0]) origin = `https://${API.HOSTS[0]}`;
-      else if (host === API.HOSTS[1]) origin = `https://${API.HOSTS[1]}`;
+      if (su.origin === API.CUMST_ORIGIN) origin = API.CUMST_ORIGIN;
+      else if (API.HOSTS.includes(host)) origin = `https://${host}`;
     } else if (path && path.includes('coomer')) {
       origin = `https://${API.HOSTS[0]}`;
     }
@@ -955,7 +958,9 @@ export async function startFullDownload(service, userId, postId, path, senderUrl
   const encodedService = encodeURIComponent(service);
   const encodedUserId = encodeURIComponent(userId);
   const encodedPostId = encodeURIComponent(postId);
-  const postUrl = `${origin}/${encodedService}/user/${encodedUserId}/post/${encodedPostId}`;
+  const cumst = origin === API.CUMST_ORIGIN;
+  const postUrl = cumst ? cumstPostUrl(service, userId, postId)
+    : `${origin}/${encodedService}/user/${encodedUserId}/post/${encodedPostId}`;
   const apiUrl = `${origin}${API.API_PREFIX}/${encodedService}/user/${encodedUserId}/post/${encodedPostId}`;
   const headers = {
     'Accept': 'text/css',
@@ -968,11 +973,11 @@ export async function startFullDownload(service, userId, postId, path, senderUrl
     'User-Agent': 'Mozilla/5.0'
   };
 
-  const postData = await handleAPIRequest(apiUrl, headers);
+  const postData = cumst ? await fetchCumstPost(service, userId, postId) : await handleAPIRequest(apiUrl, headers);
   if (!postData || !postData.post) throw new Error('Invalid API response');
 
   const title = UTIL.sanitizeFileName(postData.post.title || 'Untitled');
-  let tasks = UTIL.buildDownloadTasks(postData, title, origin);
+  let tasks = UTIL.buildDownloadTasks(postData, title, cumst ? API.CUMST_CDN : origin);
   const externalLinks = UTIL.filterExternalLinks(
     UTIL.extractPostExternalLinks(postData),
     await loadExternalLinkFilterConfig()
@@ -1002,7 +1007,8 @@ export async function startFullDownload(service, userId, postId, path, senderUrl
         service,
         userId,
         postId,
-        headers: mediaRequestHeaders(backendCfg, headers, origin),
+        referer: postUrl,
+        headers: mediaRequestHeaders(backendCfg, cumst ? { Accept: '*/*' } : headers, origin),
         defaultFileLimit: 200,
         senderTabId,
         requestId,

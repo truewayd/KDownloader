@@ -27,7 +27,8 @@ KDownloader 是一个零运行时依赖的 Chrome Manifest V3 扩展，用于发
 
 ### 主要功能
 
-- 在 Kemono、Coomer、Pawchive 和 CoomerFans 页面提供统一的帖子、创作者、当前页面和收藏页操作。
+- 支持 Kemono、Coomer、Pawchive、Cum.st 和 CoomerFans 的帖子与创作者下载，Kemono 和 Coomer 还支持收藏页标记。
+- Cum.st 可从弹窗搜索，也可将 `https://cum.st/creators/<服务>/<用户ID>` 粘贴到 Creator Fetch，选择增量、全量或仅导出外链（最多 10,000 帖）。整页下载按页面上该创作者的帖子卡片收集。与 Coomer 的同一帖子共用下载历史。监控和私信导出仅限 Pawchive。
 - 提供增量下载、全量抓取、外链导出和 Pawchive 私信导出等 Creator Fetch 模式。
 - 使用 IndexedDB 记录下载历史，支持分页导出和分块、重复安全的导入流程。
 - 支持关注 Pawchive 创作者，并可手动或定时检查更新。

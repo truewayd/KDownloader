@@ -2,6 +2,7 @@
 import { API, PAW } from "../constants.js";
 import UTIL from "../util.js";
 import { handleAPIRequest, readLimitedResponseText } from "../network.js";
+import { cumstPostUrl, fetchCumstPage, fetchCumstPost } from "../cumst.js";
 import {
   dispatchExternalLinksTextTask,
   resolveExternalLinks,
@@ -52,6 +53,7 @@ import { completeLinkKey, readLinkRecords, writeLinkRecords } from "../linkHisto
 import { createNotification } from "../notifications.js";
 
 const DOWNLOAD_CONTENT_HOSTS = [...API.HOSTS, API.COOMERFANS_HOST, PAW.HOST];
+const DOWNLOAD_SENDER_OPTIONS = { allowSubdomains: true, exactHosts: [API.CUMST_HOST] };
 const MAX_BATCH_EXTERNAL_LINKS = 5000;
 const MAX_CREATOR_POSTS = 10000;
 const MAX_CREATOR_PAGE_POSTS = 5000;
@@ -394,6 +396,7 @@ function itemPostUrl(item, senderUrl) {
     }
   }
   if (!origin && item && item.postData) origin = PAW.ORIGIN;
+  if (origin === API.CUMST_ORIGIN) return cumstPostUrl(item.service, item.userId, item.postId);
   return `${origin || API.DEFAULT_ORIGIN}/${service}/user/${userId}/post/${postId}`;
 }
 
@@ -459,6 +462,8 @@ async function extractItemExternalLinks(item, filterConfig) {
   if (item.source === "coomerfans") {
     const html = await fetchCoomerFansCreatorHtml(item.postUrl || item.path);
     links = UTIL.extractExternalLinks(html);
+  } else if (item.origin === API.CUMST_ORIGIN) {
+    links = UTIL.extractPostExternalLinks(await fetchCumstPost(item.service, item.userId, item.postId, true));
   } else if (item.postData && typeof item.postData === "object") {
     links = UTIL.extractPostExternalLinks(item.postData);
   } else if (item.site === "pawchive") {
@@ -788,7 +793,8 @@ function postToDownloadItem(origin, service, userId, post, includePostData = fal
     postId: String(post.id),
     path: `${origin}${post.file && post.file.path ? post.file.path : ""}`,
     origin,
-    postUrl: `${origin}/${encodeURIComponent(service)}/user/${encodeURIComponent(userId)}/post/${encodeURIComponent(String(post.id))}`,
+    postUrl: origin === API.CUMST_ORIGIN ? cumstPostUrl(service, userId, post.id)
+      : `${origin}/${encodeURIComponent(service)}/user/${encodeURIComponent(userId)}/post/${encodeURIComponent(String(post.id))}`,
   };
   if (includePostData) item.postData = post;
   return item;
@@ -1114,7 +1120,26 @@ function runAcceptedTask(label, task, scope, tabId, requestToken) {
   });
 }
 
+async function fetchCumstCreatorPosts(service, userId) {
+  const ids = new Set();
+  let offset = 0;
+  while (offset < MAX_CREATOR_POSTS) {
+    const { posts, more } = await fetchCumstPage(service, userId, offset);
+    const before = ids.size;
+    for (const post of posts) {
+      if (ids.size >= MAX_CREATOR_POSTS) break;
+      ids.add(post.id);
+    }
+    if (!more) break;
+    if (ids.size === before) throw new Error("Cum.st pagination did not advance");
+    offset += posts.length;
+    if (offset < MAX_CREATOR_POSTS) await delay(200);
+  }
+  return Array.from(ids, id => ({ id }));
+}
+
 async function fetchCreatorPosts(origin, service, userId, options = {}) {
+  if (origin === API.CUMST_ORIGIN) return fetchCumstCreatorPosts(service, userId);
   const encodedService = encodeURIComponent(service);
   const encodedUserId = encodeURIComponent(userId);
   const headers = {
@@ -1164,6 +1189,7 @@ async function fetchCreatorPosts(origin, service, userId, options = {}) {
 }
 
 async function fetchCreatorPage(origin, service, userId, offset) {
+  if (origin === API.CUMST_ORIGIN) return (await fetchCumstPage(service, userId, offset)).posts;
   if (isPawOrigin(origin)) {
     return (await fetchPawchiveCreatorPage(service, userId, offset || 0))
       .slice(0, MAX_CREATOR_PAGE_POSTS);
@@ -1195,6 +1221,7 @@ function normalizeSupportedOrigin(value) {
   }
   const host = url.hostname.toLowerCase();
   if (host === PAW.HOST) return PAW.ORIGIN;
+  if (host === API.CUMST_HOST) return API.CUMST_ORIGIN;
   if (API.HOSTS.includes(host)) return `https://${host}`;
   if (host === API.COOMERFANS_HOST || host.endsWith(`.${API.COOMERFANS_HOST}`)) {
     return API.COOMERFANS_ORIGIN;
@@ -1307,7 +1334,7 @@ export function createDownloadHandlers() {
           sender,
           DOWNLOAD_CONTENT_HOSTS,
           "Post downloads",
-          { allowSubdomains: true }
+          DOWNLOAD_SENDER_OPTIONS
         );
         item = normalizeDownloadItem(message);
         requireDownloadItemSenderMatch(item, sender);
@@ -1380,7 +1407,7 @@ export function createDownloadHandlers() {
           sender,
           DOWNLOAD_CONTENT_HOSTS,
           "Download batches",
-          { allowSubdomains: true }
+          DOWNLOAD_SENDER_OPTIONS
         );
         if (!Array.isArray(message.items) || message.items.length === 0 || message.items.length > 5000) {
           throw new Error("Invalid or oversized download batch");
@@ -1461,7 +1488,8 @@ export function createDownloadHandlers() {
           service,
           userId,
           origin,
-          referer: `${origin}/${encodeURIComponent(service)}/user/${encodeURIComponent(userId)}`,
+          referer: origin === API.CUMST_ORIGIN ? cumstPostUrl(service, userId)
+            : `${origin}/${encodeURIComponent(service)}/user/${encodeURIComponent(userId)}`,
           mode,
           fullMode: mode === "full",
           aggregateExternalLinks: true,
@@ -1489,7 +1517,7 @@ export function createDownloadHandlers() {
           includePostData: mode === "links",
         });
         const allItems = posts.map((post) =>
-          postToDownloadItem(origin, service, userId, post, mode === "links")
+          postToDownloadItem(origin, service, userId, post, mode === "links" && origin !== API.CUMST_ORIGIN)
         );
         return runCreatorFetchBatch(allItems, sender, scope);
       }, { service, userId, requestId }, tabId, requestRegistration.token);
@@ -1508,7 +1536,7 @@ export function createDownloadHandlers() {
           sender,
           DOWNLOAD_CONTENT_HOSTS,
           "Creator page downloads",
-          { allowSubdomains: true }
+          DOWNLOAD_SENDER_OPTIONS
         );
         service = requiredIdentity(message.service, "service");
         userId = requiredIdentity(message.userId, "creator id");
@@ -1532,7 +1560,8 @@ export function createDownloadHandlers() {
           service,
           userId,
           origin,
-          referer: `${origin}/${encodeURIComponent(service)}/user/${encodeURIComponent(userId)}`,
+          referer: origin === API.CUMST_ORIGIN ? cumstPostUrl(service, userId)
+            : `${origin}/${encodeURIComponent(service)}/user/${encodeURIComponent(userId)}`,
           aggregateExternalLinks: true,
           linksFileName: linksFileName("page", service, userId, offset),
           linksPostId: `page-links-${offset}`,

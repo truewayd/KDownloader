@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "__MSG_extensionName__",
-  "version": "3.7.0",
+  "version": "3.8.0",
   "description": "__MSG_extensionDescription__",
   "default_locale": "en",
   "permissions": [
@@ -17,6 +17,8 @@
   ],
   "host_permissions": [
     "https://coomer.st/*",
+    "https://cum.st/*",
+    "https://cdn.cum.st/*",
     "https://kemono.cr/*",
     "https://coomerfans.com/*",
     "https://*.coomer.st/*",
@@ -85,6 +87,20 @@
         "content/download.js",
         "content/router.js",
         "content/paw_actions.js"
+      ],
+      "css": ["content.css"],
+      "run_at": "document_end"
+    },
+    {
+      "matches": ["https://cum.st/*"],
+      "js": [
+        "content/helpers.js",
+        "shared/i18n.js",
+        "shared/components.js",
+        "content/ui.js",
+        "content/download.js",
+        "content/router.js",
+        "content/cumst_actions.js"
       ],
       "css": ["content.css"],
       "run_at": "document_end"

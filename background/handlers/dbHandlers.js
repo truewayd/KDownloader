@@ -26,14 +26,14 @@ import {
 
 const CONTENT_HOSTS = [...API.HOSTS, API.COOMERFANS_HOST, PAW.HOST];
 
-function requireHistoryReader(sender, operation) {
+function requireHistoryReader(sender, operation, exactHosts = []) {
   if (isExtensionPageSender(sender)) return;
-  requireTrustedWebSender(sender, CONTENT_HOSTS, operation, { allowSubdomains: true });
+  requireTrustedWebSender(sender, CONTENT_HOSTS, operation, { allowSubdomains: true, exactHosts });
 }
 
 export function createDbHandlers() {
   const checkOne = ({ message, sender, sendResponse }) => {
-    requireHistoryReader(sender, "History status reads");
+    requireHistoryReader(sender, "History status reads", [API.CUMST_HOST]);
     return respondWith(
       sendResponse,
       getDownloadedStatus(message.service, message.userId, message.postId, message.source),
@@ -42,7 +42,7 @@ export function createDbHandlers() {
   };
 
   const checkMany = ({ message, sender, sendResponse }) => {
-    requireHistoryReader(sender, "History status reads");
+    requireHistoryReader(sender, "History status reads", [API.CUMST_HOST]);
     return respondWith(
       sendResponse,
       getDownloadedStatusesMany(message.items || message.posts || []),

@@ -293,6 +293,78 @@ async function handleDownload(
   }
 }
 
+function bindVisiblePageFetch(actions, creator, getEntries) {
+  const btn = ensurePageFetchButton(actions);
+  if (!btn) return;
+
+  btn.onclick = async (event) => {
+    event.preventDefault();
+    if (btn.disabled) return;
+    updateButtonStatus(btn, "SCANNING", KDI18n.get("statusFetching"), false);
+
+    let items;
+    try {
+      const href = location.href;
+      const entries = getEntries();
+      const downloaded = await getDownloadedStatusMap(entries);
+      if (!btn.isConnected || location.href !== href) return;
+      items = entries
+        .filter((entry) => !isHandledDownloadedStatus(
+          downloaded.get(downloadedKey(entry.service, entry.userId, entry.postId, entry.source))
+        ))
+        .map((entry) => ({
+          service: entry.service,
+          userId: entry.userId,
+          postId: entry.postId,
+          path: entry.path,
+          source: entry.source,
+          creatorName: entry.creatorName,
+        }));
+    } catch (error) {
+      showTransientButtonStatus(
+        btn,
+        "ERROR",
+        `× ${boundedDisplayText(getErrorMessage(error), KDI18n.get("statusFailedDecorated"))}`,
+        false,
+        KDI18n.get("pageFetchAction")
+      );
+      return;
+    }
+
+    if (items.length === 0) {
+      showTransientButtonStatus(
+        btn,
+        "SUCCESS",
+        KDI18n.get("statusAllDoneDecorated"),
+        false,
+        KDI18n.get("pageFetchAction")
+      );
+      return;
+    }
+
+    await runPageFetchWithProgress({
+      btn,
+      service: creator.service,
+      userId: creator.userId,
+      requestMessage: {
+        action: "startDownloadBatch",
+        items,
+        service: creator.service,
+        userId: creator.userId,
+        origin: location.origin,
+        referer: location.href,
+        aggregateExternalLinks: true,
+        linksFileName: `${creator.service}_${creator.userId}_page_links.txt`,
+        linksPostId: "page-links",
+      },
+      initialText: KDI18n.get("dispatchingCount", [String(items.length)]),
+      ackText: KDI18n.get("statusSending"),
+      resetText: KDI18n.get("pageFetchAction"),
+      total: items.length,
+    });
+  };
+}
+
 async function runPageFetchWithProgress(options) {
   const {
     btn,

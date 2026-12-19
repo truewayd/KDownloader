@@ -68,12 +68,12 @@ export function requireExtensionPage(sender, operation) {
   }
 }
 
-export function requireTrustedWebSender(sender, hosts, operation, { allowSubdomains = false } = {}) {
+export function requireTrustedWebSender(sender, hosts, operation, { allowSubdomains = false, exactHosts = [] } = {}) {
   const senderUrl = getSenderUrl(sender);
   try {
     const parsed = new URL(senderUrl);
     const hostname = parsed.hostname.toLowerCase();
-    const trusted = (Array.isArray(hosts) ? hosts : []).some((host) => {
+    const trusted = exactHosts.includes(hostname) || (Array.isArray(hosts) ? hosts : []).some((host) => {
       const normalizedHost = String(host || "").toLowerCase();
       return hostname === normalizedHost
         || (allowSubdomains && hostname.endsWith(`.${normalizedHost}`));

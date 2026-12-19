@@ -15,6 +15,10 @@ export const CONFIG = {
 // API configuration centralization
 export const API = {
   HOSTS: ["coomer.st", "kemono.cr"],
+  CUMST_HOST: "cum.st",
+  CUMST_ORIGIN: "https://cum.st",
+  CUMST_CDN: "https://cdn.cum.st",
+  CUMST_LEGACY_CDN: "https://e1.cum.st",
   COOMERFANS_HOST: "coomerfans.com",
   COOMERFANS_ORIGIN: "https://coomerfans.com",
   // Default origin (used when detection fails)

@@ -28,6 +28,8 @@ const [
   actionsSource,
   pawActionsSource,
   coomerFansActionsSource,
+  cumstActionsSource,
+  contentDownloadSource,
   flagSource,
   trueDownHtml,
   trueDownCss,
@@ -53,6 +55,8 @@ const [
   read("content/actions.js"),
   read("content/paw_actions.js"),
   read("content/coomerfans_actions.js"),
+  read("content/cumst_actions.js"),
+  read("content/download.js"),
   read("content/flag/index.js"),
   read("truedown/web/index.html"),
   read("truedown/web/styles.css"),
@@ -158,11 +162,16 @@ test("injected UI is scoped and site scripts reuse shared renderers", () => {
   assert.doesNotMatch(contentUiSource, /document\.createElement\(KD_ACTION_TAG\)/);
   assert.match(flagSource, /KDComponents\.createActionElement\(\)/);
 
-  const siteSources = [actionsSource, pawActionsSource, coomerFansActionsSource];
+  const siteSources = [actionsSource, pawActionsSource, coomerFansActionsSource, cumstActionsSource];
+  assert.match(contentDownloadSource, /function bindVisiblePageFetch\([^]*?ensurePageFetchButton\(actions\)/);
   for (const source of siteSources) {
     assert.match(source, /renderPostDownloadButton/);
     assert.match(source, /renderCreatorDownloadButtons/);
-    assert.match(source, /ensurePageFetchButton/);
+    if (source === cumstActionsSource || source === coomerFansActionsSource) {
+      assert.match(source, /bindVisiblePageFetch\(/);
+    } else {
+      assert.match(source, /ensurePageFetchButton\(/);
+    }
     assert.match(source, /removeKdElements/);
     assert.doesNotMatch(source, /_button_[a-f0-9]+/i);
     assert.doesNotMatch(source, /\.style\.(?:margin|padding|position|transform)/);

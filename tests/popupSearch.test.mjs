@@ -8,6 +8,18 @@ const context = vm.createContext({ URL });
 vm.runInContext(source, context);
 const { buildSearchUrl, parseCreatorUrl } = context.KDPopupSearch;
 
+test("Cum.st uses creator search and accepts canonical creator URLs only", () => {
+    assert.equal(buildSearchUrl("cumst", "a & b"), "https://cum.st/creators?cq=a+%26+b");
+    const creator = parseCreatorUrl("https://cum.st/creators/onlyfans/a.b?page=2");
+    assert.equal(creator.origin, "https://cum.st");
+    assert.equal(creator.userId, "a.b");
+    assert.equal(creator.service, "onlyfans");
+    for (const url of ["https://cum.st/creators/onlyfans/a/post/42", "https://cum.st/creators/fansly/a%2Fb",
+        "https://cdn.cum.st/creators/onlyfans/a", "http://cum.st/creators/onlyfans/a"]) {
+        assert.equal(parseCreatorUrl(url), null);
+    }
+});
+
 test("buildSearchUrl creates favorited artist searches", () => {
     assert.equal(
         buildSearchUrl("pawchive", "alice & bob"),
