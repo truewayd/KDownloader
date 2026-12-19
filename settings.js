@@ -4,7 +4,11 @@ KDI18n.localize();
 
 const sendMessage = (...args) => KDUI.sendMessage(...args);
 const withBusyButton = (...args) => withSettingsOperation(...args);
-const settingsToast = KDUI.createToast($("toast"), { statusElement: $("save-status") });
+KDUI.prepareNotices(document, { spriteURL: "shared/icons.svg" });
+const settingsToast = KDUI.createToast($("toast"), {
+  statusElement: $("save-status"),
+  spriteURL: "shared/icons.svg",
+});
 
 let backendType = "abdm";
 let watchMode = "batch";
@@ -234,6 +238,7 @@ function renderDownloadRuleSyncStatus(sync) {
     failed: "downloadFilterSyncFailed", skipped: sync?.reason === "backend-type" ? "downloadFilterBackendUnsupported" : "downloadFilterBackendDisabled" };
   status.textContent = sync ? t(keys[sync.state] || "downloadFilterSyncFailed") : "";
   if (sync?.state === "failed" && sync.error) status.textContent += ` ${sync.error}`;
+  status.dataset.error = String(sync?.state === "failed");
   status.hidden = !status.textContent;
 }
 
@@ -305,9 +310,11 @@ async function loadWatch(generation = settingsLoadGeneration) {
   setValue("watch-interval", config.intervalMinutes);
   setWatchMode(config.checkMode);
   const count = Number(summary?.count) || 0;
-  $("watch-count").textContent = count > 0
+  const watchCountText = count > 0
     ? t("watchCount", [String(count)])
     : t("watchCountEmpty");
+  $("watch-count").textContent = watchCountText;
+  $("watch-count").dataset.tooltip = watchCountText;
 }
 
 async function saveWatch() {
@@ -383,8 +390,12 @@ async function loadCreatorSummary(generation = settingsLoadGeneration) {
   const summaryResponse = await sendMessage({ action: "creators.getSummary" });
   if (!isCurrentLoad(generation)) return;
   const summary = summaryResponse.summary || {};
-  $("creators-coomer-meta").textContent = formatDate(summary["coomer.st"]?.updatedAt);
-  $("creators-kemono-meta").textContent = formatDate(summary["kemono.cr"]?.updatedAt);
+  const coomerDate = formatDate(summary["coomer.st"]?.updatedAt);
+  const kemonoDate = formatDate(summary["kemono.cr"]?.updatedAt);
+  $("creators-coomer-meta").textContent = coomerDate;
+  $("creators-coomer-meta").dataset.tooltip = coomerDate;
+  $("creators-kemono-meta").textContent = kemonoDate;
+  $("creators-kemono-meta").dataset.tooltip = kemonoDate;
 }
 
 async function loadCreators(generation) {
@@ -394,8 +405,12 @@ async function loadCreators(generation) {
   ]);
   if (!isCurrentLoad(generation)) return;
   const summary = summaryResponse.summary || {};
-  $("creators-coomer-meta").textContent = formatDate(summary["coomer.st"]?.updatedAt);
-  $("creators-kemono-meta").textContent = formatDate(summary["kemono.cr"]?.updatedAt);
+  const coomerDate = formatDate(summary["coomer.st"]?.updatedAt);
+  const kemonoDate = formatDate(summary["kemono.cr"]?.updatedAt);
+  $("creators-coomer-meta").textContent = coomerDate;
+  $("creators-coomer-meta").dataset.tooltip = coomerDate;
+  $("creators-kemono-meta").textContent = kemonoDate;
+  $("creators-kemono-meta").dataset.tooltip = kemonoDate;
   setValue("creators-enabled", !!enabledResponse.enabled);
 }
 
@@ -561,16 +576,15 @@ function bindEvents() {
     const loadGeneration = settingsLoadGeneration;
     if (!control.checked) return;
     control.checked = false;
-    control.disabled = true;
-    control.setAttribute("aria-busy", "true");
+    KDUI.setBusyState(control, true);
     try {
       await sendMessage({ action: "backend.probeAutoResolve", config: backendFormConfig() }, 10000, { retries: 0 });
       if (generation === probeGeneration && loadGeneration === settingsLoadGeneration) control.checked = true;
     } catch (error) {
       if (generation === probeGeneration) showToast(error.message, "error");
     } finally {
-      control.removeAttribute("aria-busy");
       updateBackendVisibility();
+      KDUI.setBusyState(control, false, { manageDisabled: false });
     }
   });
   $("download-filter-mode")?.addEventListener("change", () => {

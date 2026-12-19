@@ -10,8 +10,8 @@
 </head>
 <body>
   <header class="popup-topbar">
-    <div>
-      <div class="kd-eyebrow" data-i18n="appName">KDownloader</div>
+    <div class="popup-brand">
+      <img class="popup-logo" src="../icons/kdownloader-logo.svg" alt="">
       <h1 data-i18n="popupTitle">KDownloader</h1>
     </div>
     <div class="topbar-status">
@@ -35,7 +35,7 @@
         <svg class="kd-icon"><use href="../shared/icons.svg#icon-search"></use></svg>
         <h2 data-i18n="siteSearchTitle">Site Search</h2>
       </div>
-      <form class="search-form mt-8" id="site-search-form">
+      <form class="search-form" id="site-search-form">
         <select class="kd-select" id="site-search-site" data-i18n-aria-label="searchSiteLabel" aria-label="Site">
           <option value="pawchive">Pawchive</option>
           <option value="kemono">Kemono</option>
@@ -43,7 +43,7 @@
           <option value="coomerfans">CoomerFans</option>
         </select>
         <input id="site-search-query" type="search" maxlength="512" placeholder="Search creators" data-i18n-placeholder="siteSearchPlaceholder" data-i18n-aria-label="siteSearchPlaceholder" aria-label="Search creators" class="kd-input input-flex" autocomplete="off" />
-        <button class="kd-button kd-icon-button" id="site-search-btn" type="submit" title="Search" data-i18n-title="searchAction" data-i18n-aria-label="searchAction" aria-label="Search">
+        <button class="kd-icon-button" id="site-search-btn" type="submit" data-tooltip="Search" data-i18n-tooltip="searchAction" data-i18n-aria-label="searchAction" aria-label="Search">
           <svg class="kd-button-icon"><use href="../shared/icons.svg#icon-search"></use></svg>
         </button>
       </form>
@@ -54,9 +54,9 @@
         <svg class="kd-icon"><use href="../shared/icons.svg#icon-server"></use></svg>
         <h2 data-i18n="creatorFetchTitle">Creator Fetch</h2>
       </div>
-      <div class="column mt-8">
+      <div class="column">
         <input id="creator-url" type="url" maxlength="8192" placeholder="Configure and enable backend first" data-i18n-placeholder="creatorFetchBackendRequiredPlaceholder" data-i18n-aria-label="creatorFetchTitle" aria-label="Creator Fetch" class="kd-input input-flex" autocomplete="off" spellcheck="false" />
-        <label class="creator-fetch-mode" for="creator-fetch-mode" data-i18n-title="creatorFetchModeTooltip" title="Choose normal, full, or links-only creator fetching">
+        <label class="creator-fetch-mode" for="creator-fetch-mode" data-i18n-tooltip="creatorFetchModeTooltip" data-tooltip="Choose normal, full, or links-only creator fetching">
           <span data-i18n="creatorFetchModeLabel">Mode</span>
           <select class="kd-select" id="creator-fetch-mode">
             <option value="default" data-i18n="creatorFetchModeDefault">Default</option>
@@ -65,7 +65,7 @@
             <option value="dms" data-i18n="creatorFetchModeDms">Pawchive DMs</option>
           </select>
         </label>
-        <div class="row mt-8 align-right">
+        <div class="row align-right">
           <button type="button" class="kd-button" id="creator-fetch-btn">
             <svg class="kd-button-icon"><use href="../shared/icons.svg#icon-server"></use></svg>
             <span data-i18n="settingsAction">Settings</span>
@@ -79,7 +79,7 @@
         <svg class="kd-icon"><use href="../shared/icons.svg#icon-database"></use></svg>
         <h2 data-i18n="searchPageFetchTitle">Search Page Fetch</h2>
       </div>
-      <div class="row mt-8 align-right">
+      <div class="row align-right">
         <button type="button" class="kd-button secondary" id="creators-update-coomer">
           <svg class="kd-button-icon"><use href="../shared/icons.svg#icon-refresh"></use></svg>
           <span data-i18n="cacheCoomerAction">Cache Coomer</span>
@@ -96,7 +96,7 @@
         <svg class="kd-icon"><use href="../shared/icons.svg#icon-cloud"></use></svg>
         <h2 data-i18n="gistSyncTitle">GitHub Gist Sync</h2>
       </div>
-      <div class="row mt-8 align-right">
+      <div class="row align-right">
         <button type="button" class="kd-button secondary" id="gist-download-btn">
           <svg class="kd-button-icon"><use href="../shared/icons.svg#icon-download"></use></svg>
           <span data-i18n="downloadAction">Download</span>
@@ -113,7 +113,7 @@
         <svg class="kd-icon"><use href="../shared/icons.svg#icon-database"></use></svg>
         <h2 data-i18n="historyTitle">History</h2>
       </div>
-      <div class="row mt-8 align-right">
+      <div class="row align-right">
         <button type="button" class="kd-button secondary" id="import-btn">
           <svg class="kd-button-icon"><use href="../shared/icons.svg#icon-upload"></use></svg>
           <span data-i18n="importAction">Import</span>
@@ -125,7 +125,7 @@
       </div>
     </section>
 
-    <input type="file" id="file-input" class="file-input" accept="application/json,.json" tabindex="-1" aria-hidden="true">
+    <input type="file" id="file-input" class="kd-hidden" accept="application/json,.json" tabindex="-1" aria-hidden="true">
   </main>
 
   <div class="kd-loading" id="loading" role="status" aria-live="polite" aria-hidden="true">

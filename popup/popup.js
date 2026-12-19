@@ -19,7 +19,10 @@ const importBtn = document.getElementById("import-btn");
 const fileInput = document.getElementById("file-input");
 const loading = document.getElementById("loading");
 const loadingLabel = loading?.querySelector("div:last-child");
-const popupToast = KDUI.createToast(document.getElementById("toast"), { duration: 3000 });
+const popupToast = KDUI.createToast(document.getElementById("toast"), {
+    duration: 3000,
+    spriteURL: "../shared/icons.svg",
+});
 const storageUsed = document.getElementById("storage-used");
 const creatorUrlInput = document.getElementById("creator-url");
 const creatorFetchBtn = document.getElementById("creator-fetch-btn");
@@ -135,7 +138,7 @@ function setCreatorFetchAvailability(config) {
     setIconButton(creatorFetchBtn, fetchReady ? "icon-download" : "icon-server", fetchReady ? t("creatorFetchAction") : t("settingsAction"));
     creatorFetchBtn.classList.toggle("primary", fetchReady);
     creatorFetchBtn.classList.toggle("secondary", !fetchReady);
-    creatorFetchBtn.title = fetchReady ? t("creatorFetchTooltip") : t("openSettingsTooltip");
+    creatorFetchBtn.dataset.tooltip = fetchReady ? t("creatorFetchTooltip") : t("openSettingsTooltip");
 }
 
 async function loadBackendState() {
@@ -186,9 +189,11 @@ async function loadStats() {
         const size = bytes >= 1024 * 1024
             ? `${(bytes / (1024 * 1024)).toFixed(2)} MB`
             : `${(bytes / 1024).toFixed(2)} KB`;
-        const recordCount = new Intl.NumberFormat().format(records);
+        const recordCount = (loadStats._formatter ||= new Intl.NumberFormat()).format(records);
         storageUsed.textContent = `${size} · ${recordCount}`;
-        storageUsed.title = `${t("historyTitle")}: ${recordCount}`;
+        const tooltip = `${t("historyTitle")}: ${recordCount}`;
+        if (storageUsed.dataset) storageUsed.dataset.tooltip = tooltip;
+        else storageUsed.title = tooltip;
     } catch (err) {
         if (revision !== statsReadRevision) return;
         console.warn("[Popup] loadStats failed", err);
@@ -533,6 +538,15 @@ chrome.runtime.onMessage.addListener((message) => {
     }
 });
 
+let statsRefreshTimer = 0;
+function scheduleLoadStats() {
+    if (statsRefreshTimer) clearTimeout(statsRefreshTimer);
+    statsRefreshTimer = setTimeout(() => {
+        statsRefreshTimer = 0;
+        loadStats();
+    }, 150);
+}
+
 chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "sync" && changes[BACKEND_CONFIG_KEY]) loadBackendState();
     if (
@@ -545,7 +559,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
         const snap = changes[GLOBAL_PROGRESS_KEY].newValue;
         renderGlobalProgress(snap.total, snap.processed, snap.acked);
     }
-    if (changes[STORAGE_VERSION_KEY]) loadStats();
+    if (changes[STORAGE_VERSION_KEY]) scheduleLoadStats();
 });
 
 exportBtn?.addEventListener("click", () => KDUI.withBusyButton(exportBtn, exportData));

@@ -41,7 +41,7 @@
           </div>
         </div>
         <div class="backend-details kd-hidden" id="backend-details">
-          <p class="backend-warning" data-i18n="backendHistoryWarning">
+          <p data-kd-notice="warning" data-i18n="backendHistoryWarning">
             Due to cross-origin restrictions, downloads are handed off to your configured service. A successful hand-off is recorded as complete, so history may not reflect the final file state.
           </p>
           <div class="backend-config" id="abdm-fields">
@@ -87,30 +87,38 @@
               <input id="gopeed-token" type="password" class="kd-input" maxlength="4096" autocomplete="off" spellcheck="false">
             </label>
           </div>
-          <label class="field field-inline">
-            <input type="checkbox" id="backend-auto-resolve" class="kd-toggle">
-            <span data-i18n="autoResolveLabel">Automatically resolve cloud links</span>
-          </label>
-          <p class="field-help" data-i18n="autoResolveHelp">Checks backend support before enabling. Unhandled links remain available for manual download.</p>
-          <label class="field">
-            <span data-i18n="downloadUserAgent">Media download User-Agent</span>
-            <select id="backend-user-agent-mode" class="kd-select">
-              <option value="site" data-i18n="downloadUserAgentSite">Site default</option>
-              <option value="browser" data-i18n="downloadUserAgentBrowser">Current browser</option>
-              <option value="backend" data-i18n="downloadUserAgentBackend">Backend default (do not override)</option>
-            </select>
-          </label>
-          <p class="field-help" data-i18n="downloadUserAgentHelp">Site default identifies KDownloader for Pawchive. Current browser sends this browser's full User-Agent. Backend default sends no User-Agent override.</p>
-          <label class="field field-inline">
-            <input id="backend-forward-cookies" type="checkbox" class="kd-toggle">
-            <span data-i18n="downloadForwardCookies">Include browser cookies</span>
-          </label>
-          <p class="field-help" data-i18n="downloadForwardCookiesHelp">Only cookies applicable to the trusted media URL are sent. Browser User-Agent and cookies may help with verification, but cannot guarantee Cloudflare access.</p>
-          <label class="field field-inline">
-            <input id="backend-context-menu" type="checkbox" class="kd-toggle">
-            <span data-i18n="browserContextMenu">Browser right-click downloads (ABDM / TrueDown)</span>
-          </label>
-          <p class="field-help" data-i18n="browserContextMenuHelp">Right-click to send links, media, or links in selected text to ABDM / TrueDown. The selection is read only when you use the menu. Page cookies are omitted.</p>
+          <div class="field-group">
+            <label class="field field-inline">
+              <input type="checkbox" id="backend-auto-resolve" class="kd-toggle">
+              <span data-i18n="autoResolveLabel">Automatically resolve cloud links</span>
+            </label>
+            <p class="field-help" data-i18n="autoResolveHelp">Checks backend support before enabling. Unhandled links remain available for manual download.</p>
+          </div>
+          <div class="field-group">
+            <label class="field">
+              <span data-i18n="downloadUserAgent">Media download User-Agent</span>
+              <select id="backend-user-agent-mode" class="kd-select">
+                <option value="site" data-i18n="downloadUserAgentSite">Site default</option>
+                <option value="browser" data-i18n="downloadUserAgentBrowser">Current browser</option>
+                <option value="backend" data-i18n="downloadUserAgentBackend">Backend default (do not override)</option>
+              </select>
+            </label>
+            <p class="field-help" data-i18n="downloadUserAgentHelp">Site default identifies KDownloader for Pawchive. Current browser sends this browser's full User-Agent. Backend default sends no User-Agent override.</p>
+          </div>
+          <div class="field-group">
+            <label class="field field-inline">
+              <input id="backend-forward-cookies" type="checkbox" class="kd-toggle">
+              <span data-i18n="downloadForwardCookies">Include browser cookies</span>
+            </label>
+            <p class="field-help" data-i18n="downloadForwardCookiesHelp">Only cookies applicable to the trusted media URL are sent. Browser User-Agent and cookies may help with verification, but cannot guarantee Cloudflare access.</p>
+          </div>
+          <div class="field-group">
+            <label class="field field-inline">
+              <input id="backend-context-menu" type="checkbox" class="kd-toggle">
+              <span data-i18n="browserContextMenu">Browser right-click downloads (ABDM / TrueDown)</span>
+            </label>
+            <p class="field-help" data-i18n="browserContextMenuHelp">Right-click to send links, media, or links in selected text to ABDM / TrueDown. The selection is read only when you use the menu. Page cookies are omitted.</p>
+          </div>
           <div class="backend-config backend-batching">
             <label class="field">
               <span data-i18n="concurrency">Concurrency</span>
@@ -143,11 +151,11 @@
             </select>
           </label>
           <div class="download-filter-sync-row">
-          <label class="field field-inline">
-            <input type="checkbox" id="download-filter-sync-truedown" class="kd-toggle">
-            <span data-i18n="downloadFilterSyncTrueDown">Sync filters from TrueDown</span>
-          </label>
-          <button type="button" class="kd-icon-button" id="download-filter-sync-now" data-tooltip="Sync from TrueDown" aria-label="Sync from TrueDown" data-i18n-aria-label="downloadFilterSyncNow"><svg class="kd-icon" aria-hidden="true" focusable="false"><use href="shared/icons.svg#icon-refresh"></use></svg></button>
+            <label class="field field-inline">
+              <input type="checkbox" id="download-filter-sync-truedown" class="kd-toggle">
+              <span data-i18n="downloadFilterSyncTrueDown">Sync filters from TrueDown</span>
+            </label>
+            <button type="button" class="kd-icon-button" id="download-filter-sync-now" data-tooltip="Sync from TrueDown" data-i18n-tooltip="downloadFilterSyncNow" aria-label="Sync from TrueDown" data-i18n-aria-label="downloadFilterSyncNow"><svg class="kd-button-icon" aria-hidden="true" focusable="false"><use href="shared/icons.svg#icon-refresh"></use></svg></button>
           </div>
           <p id="download-filter-sync-status" class="field-help kd-selectable" role="status" hidden></p>
           <div id="download-filter-project-details" class="field kd-hidden">
@@ -177,18 +185,26 @@
               <option value="new" data-i18n="dmLinksNew">Process only links not previously extracted</option>
             </select>
           </label>
-          <label class="field field-inline">
-            <input id="links-skip-extracted" type="checkbox" class="kd-toggle">
-            <span data-i18n="linksSkipExtracted">Skip previously extracted links in posts</span>
-          </label>
-          <p class="field-help" data-i18n="linkHistoryHelp">Posts and DMs share local records. Backend attempts, including failures, are recorded. Keyless MEGA links remain in TXT and are never marked as extracted.</p>
+          <div class="field-group">
+            <label class="field field-inline">
+              <input id="links-skip-extracted" type="checkbox" class="kd-toggle">
+              <span data-i18n="linksSkipExtracted">Skip previously extracted links in posts</span>
+            </label>
+            <p class="field-help" data-i18n="linkHistoryHelp">Posts and DMs share local records. Backend attempts, including failures, are recorded. Keyless MEGA links remain in TXT and are never marked as extracted.</p>
+          </div>
           <label class="field">
             <span data-i18n="linkHistoryInput">Complete links to mark as extracted (one per line)</span>
             <textarea id="link-history-input" class="kd-input" rows="4" maxlength="65536" spellcheck="false"></textarea>
           </label>
-          <div class="field field-inline">
-            <button id="link-history-mark" type="button" class="kd-button" data-i18n="linkHistoryMark">Mark as extracted</button>
-            <button id="link-history-remove" type="button" class="kd-button" data-i18n="linkHistoryRemove">Allow these links to be processed again</button>
+          <div class="button-row">
+            <button id="link-history-mark" type="button" class="kd-button secondary">
+              <svg class="kd-button-icon"><use href="shared/icons.svg#icon-check"></use></svg>
+              <span data-i18n="linkHistoryMark">Mark as extracted</span>
+            </button>
+            <button id="link-history-remove" type="button" class="kd-button secondary">
+              <svg class="kd-button-icon"><use href="shared/icons.svg#icon-reset"></use></svg>
+              <span data-i18n="linkHistoryRemove">Allow these links to be processed again</span>
+            </button>
           </div>
         </div>
       </article>
@@ -215,7 +231,7 @@
               <strong>Pawchive</strong>
               <span id="watch-count" data-i18n="watchCountEmpty">No watched creators</span>
             </div>
-            <button type="button" class="kd-icon-button" id="watch-check" title="Check now" aria-label="Check now" data-i18n-title="checkNow" data-i18n-aria-label="checkNow">
+            <button type="button" class="kd-icon-button" id="watch-check" data-tooltip="Check now" aria-label="Check now" data-i18n-tooltip="checkNow" data-i18n-aria-label="checkNow">
               <svg class="kd-button-icon"><use href="shared/icons.svg#icon-refresh"></use></svg>
             </button>
           </div>
@@ -248,7 +264,7 @@
               <strong>Coomer</strong>
               <span id="creators-coomer-meta" data-i18n="statusNever">Never</span>
             </div>
-            <button type="button" class="kd-icon-button" id="creators-update-coomer" title="Refresh Coomer cache" aria-label="Refresh Coomer cache" data-i18n-title="refreshCoomerCacheTooltip" data-i18n-aria-label="refreshCoomerCacheTooltip">
+            <button type="button" class="kd-icon-button" id="creators-update-coomer" data-tooltip="Refresh Coomer cache" aria-label="Refresh Coomer cache" data-i18n-tooltip="refreshCoomerCacheTooltip" data-i18n-aria-label="refreshCoomerCacheTooltip">
               <svg class="kd-button-icon"><use href="shared/icons.svg#icon-refresh"></use></svg>
             </button>
           </div>
@@ -257,7 +273,7 @@
               <strong>Kemono</strong>
               <span id="creators-kemono-meta" data-i18n="statusNever">Never</span>
             </div>
-            <button type="button" class="kd-icon-button" id="creators-update-kemono" title="Refresh Kemono cache" aria-label="Refresh Kemono cache" data-i18n-title="refreshKemonoCacheTooltip" data-i18n-aria-label="refreshKemonoCacheTooltip">
+            <button type="button" class="kd-icon-button" id="creators-update-kemono" data-tooltip="Refresh Kemono cache" aria-label="Refresh Kemono cache" data-i18n-tooltip="refreshKemonoCacheTooltip" data-i18n-aria-label="refreshKemonoCacheTooltip">
               <svg class="kd-button-icon"><use href="shared/icons.svg#icon-refresh"></use></svg>
             </button>
           </div>
@@ -270,11 +286,10 @@
           <h2 data-i18n="gistSyncTitle">GitHub Gist Sync</h2>
         </div>
         <div class="form-grid two">
-          <label class="field field-inline">
+          <label class="field field-inline field-span-all">
             <input type="checkbox" id="gist-enabled" class="kd-toggle">
             <span data-i18n="gistSyncEnable">Enable GitHub Gist Sync</span>
           </label>
-          <div></div>
           <label class="field">
             <span data-i18n="tokenLabel">Token</span>
             <input id="gist-token" type="password" class="kd-input" maxlength="4096" autocomplete="off" spellcheck="false">
@@ -310,14 +325,17 @@
             <strong data-i18n="clearLocalHistoryTitle">Clear local download history</strong>
             <span data-i18n="clearLocalHistoryDescription">This permanently removes downloaded markers from extension storage.</span>
           </div>
-          <button type="button" class="kd-button danger" id="clear-history" data-i18n="clearHistoryAction">Clear history</button>
+          <button type="button" class="kd-button danger" id="clear-history">
+            <svg class="kd-button-icon"><use href="shared/icons.svg#icon-trash"></use></svg>
+            <span data-i18n="clearHistoryAction">Clear history</span>
+          </button>
         </div>
       </article>
     </section>
 
     <footer class="action-bar">
       <button type="button" class="kd-button secondary" id="restore-defaults">
-        <svg class="kd-button-icon"><use href="shared/icons.svg#icon-refresh"></use></svg>
+        <svg class="kd-button-icon"><use href="shared/icons.svg#icon-reset"></use></svg>
         <span data-i18n="restoreDefaultsAction">Restore defaults</span>
       </button>
       <button type="button" class="kd-button secondary" id="reload-settings">
