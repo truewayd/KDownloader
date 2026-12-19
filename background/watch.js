@@ -26,6 +26,7 @@ const MAX_WATCH_STORAGE_BYTES = 4 * 1024 * 1024;
 const MAX_ICON_CACHE_BYTES = 8 * 1024 * 1024;
 const MAX_ICON_DATA_URI_LENGTH = Math.ceil(MAX_NOTIFICATION_ICON_BYTES * 4 / 3) + 64;
 const WATCH_TIMESTAMP_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(?:Z|([+-])(\d{2}):(\d{2}))?$/i;
+const UTF8_ENCODER = new TextEncoder();
 
 let mutationQueue = Promise.resolve();
 let alarmMutationQueue = Promise.resolve();
@@ -150,7 +151,7 @@ function normalizeWatchRecord(value, { strict = false } = {}) {
   };
 }
 
-function normalizeWatchList(value, options) {
+function normalizeWatchList(value, options = {}) {
   const records = Array.isArray(value) ? value : [];
   if (records.length > MAX_WATCHES) throw new Error(`Watch list exceeds ${MAX_WATCHES} records`);
   const keys = new Set();
@@ -161,7 +162,8 @@ function normalizeWatchList(value, options) {
     keys.add(key);
     return normalized;
   });
-  if (new TextEncoder().encode(JSON.stringify(normalizedRecords)).byteLength > MAX_WATCH_STORAGE_BYTES) {
+  if (options.checkByteLimit !== false
+      && UTF8_ENCODER.encode(JSON.stringify(normalizedRecords)).byteLength > MAX_WATCH_STORAGE_BYTES) {
     throw new Error('Watch list exceeds the 4 MiB storage safety limit');
   }
   return normalizedRecords;
@@ -170,7 +172,7 @@ function normalizeWatchList(value, options) {
 async function loadWatches() {
   const stored = await chrome.storage.local.get(WATCH_DATA_KEY);
   const payload = stored[WATCH_DATA_KEY];
-  return normalizeWatchList(payload && payload.watches);
+  return normalizeWatchList(payload && payload.watches, { checkByteLimit: false });
 }
 
 async function saveWatches(watches) {
@@ -416,8 +418,16 @@ async function fetchCreatorIconData(watch) {
 
 async function getNotificationIcon(watch) {
   const key = watchIdentityKey(watch.service, watch.userId);
-  const cached = (await loadIconCache())[key];
-  if (typeof cached === 'string' && cached.startsWith('data:image/jpeg;base64,')) return cached;
+  const stored = await chrome.storage.local.get(WATCH_ICON_CACHE_KEY);
+  const cache = stored[WATCH_ICON_CACHE_KEY];
+  const cached = cache && typeof cache === 'object' && !Array.isArray(cache) && Object.hasOwn(cache, key)
+    ? cache[key]
+    : null;
+  if (typeof cached === 'string'
+      && cached.startsWith('data:image/jpeg;base64,')
+      && cached.length <= MAX_ICON_DATA_URI_LENGTH) {
+    return cached;
+  }
 
   try {
     const icon = await fetchCreatorIconData(watch);
@@ -455,12 +465,19 @@ function notificationId(prefix) {
 
 async function notifyUpdates(updates) {
   if (updates.length === 0) return;
-  const sorted = [...updates].sort((a, b) => timestampValue(b.updated) - timestampValue(a.updated));
-  const latest = sorted[0];
+  let latest = updates[0];
+  let latestTime = timestampValue(latest.updated);
+  for (let index = 1; index < updates.length; index++) {
+    const candidateTime = timestampValue(updates[index].updated);
+    if (candidateTime > latestTime) {
+      latest = updates[index];
+      latestTime = candidateTime;
+    }
+  }
   const icon = await getNotificationIcon(latest);
-  const notificationMessage = sorted.length === 1
+  const notificationMessage = updates.length === 1
     ? message('watchNotificationSingle', [latest.name], `A watched creator, ${latest.name}, has updated.`)
-    : message('watchNotificationMultiple', [latest.name, String(sorted.length)], `${latest.name} and ${sorted.length - 1} other watched creators have updated.`);
+    : message('watchNotificationMultiple', [latest.name, String(updates.length)], `${latest.name} and ${updates.length - 1} other watched creators have updated.`);
   await createNotification(notificationId('pawchive-watch-update'), {
     kind: 'announcement',
     iconUrl: icon,

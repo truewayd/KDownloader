@@ -6,6 +6,7 @@ import { createNotification } from './notifications.js';
 export const LINK_MENU = 'kd-send-link';
 export const SELECTION_MENU = 'kd-send-selection';
 let menuQueue = Promise.resolve();
+const UTF8_ENCODER = new TextEncoder();
 const message = key => chrome.i18n.getMessage(key);
 
 // Chrome serializes this function into the clicked frame's isolated world.
@@ -15,6 +16,7 @@ export function selectedAnchorLinks(pageURL, expectedText) {
   if (location.href !== pageURL || !selection || selection.isCollapsed ||
       normalize(selection.toString()) !== normalize(expectedText)) return [];
   const links = new Set();
+  const seenAnchors = new Set();
   let visited = 0, size = 0;
   for (let i = 0; i < selection.rangeCount; i++) {
     const range = selection.getRangeAt(i);
@@ -33,12 +35,15 @@ export function selectedAnchorLinks(pageURL, expectedText) {
           (node === range.endContainer && range.endOffset === 0)) continue;
       if (++visited > 20000) return null;
       const anchor = (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement)?.closest('a[href]');
-      if (anchor && anchor.getClientRects().length && !anchor.closest('[hidden],[inert]')) {
-        const href = anchor.href;
-        if (typeof href === 'string' && href.length <= 8192 && /^https?:\/\//i.test(href) && !links.has(href)) {
-          links.add(href);
-          size += href.length;
-          if (links.size > 256 || size > 1024 * 1024) return null;
+      if (anchor && !seenAnchors.has(anchor)) {
+        seenAnchors.add(anchor);
+        if (anchor.getClientRects().length && !anchor.closest('[hidden],[inert]')) {
+          const href = anchor.href;
+          if (typeof href === 'string' && href.length <= 8192 && /^https?:\/\//i.test(href) && !links.has(href)) {
+            links.add(href);
+            size += href.length;
+            if (links.size > 256 || size > 1024 * 1024) return null;
+          }
         }
       }
     } while (walker.nextNode());
@@ -109,7 +114,7 @@ export async function sendBrowserDownloads(info, tab) {
   if (config.apiKey) headers['X-Api-Key'] = config.apiKey;
   const body = JSON.stringify({ items: links.map(link => ({ type: 'http', link })),
     options: { silentAdd: true, silentStart: true } });
-  if (new TextEncoder().encode(body).length > 1024 * 1024) throw new RangeError('Download batch too large');
+  if (UTF8_ENCODER.encode(body).length > 1024 * 1024) throw new RangeError('Download batch too large');
   const response = await fetch(`${config.protocol}://${config.host}:${config.port}/add`, {
     method: 'POST', headers, credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(15000),
     body,

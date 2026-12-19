@@ -64,10 +64,10 @@ function trustedMediaUrl(value) {
   return false;
 }
 
-function isSameSiteFamily(taskUrl, origin) {
+function isSameSiteFamily(taskUrl, origin, precomputedOriginHost = '') {
   try {
     const task = new URL(taskUrl);
-    const originHost = new URL(origin).hostname.toLowerCase();
+    const originHost = precomputedOriginHost || new URL(origin).hostname.toLowerCase();
     const taskHost = task.hostname.toLowerCase();
     if (task.protocol !== 'https:') return false;
     if (originHost === PAW.HOST) {
@@ -211,7 +211,7 @@ class TaskQueue {
       let record;
       try {
         const {
-          endpoint, cookieContext, origin, service, userId, postId, headers, referer,
+          endpoint, cookieContext, origin, originHost, service, userId, postId, headers, referer,
           perFileRetry = 0, sendProgress: progressCallback,
         } = options || {};
         sendProgress = progressCallback;
@@ -226,10 +226,12 @@ class TaskQueue {
           'Accept-Language': headers?.['Accept-Language'] || 'zh-CN,zh;q=0.9'
         };
         if (headers?.['User-Agent']) downloadHeaders['User-Agent'] = headers['User-Agent'];
-        const taskReferer = refererForTask(task.url, origin, requestReferer);
-        if (taskReferer) downloadHeaders.Referer = taskReferer;
-        const taskCookie = await cookieForTask(task.url, origin, cookieContext);
-        if (taskCookie) downloadHeaders.Cookie = taskCookie;
+        const sameFamily = (requestReferer || cookieContext) && isSameSiteFamily(task.url, origin, originHost);
+        if (sameFamily && requestReferer) downloadHeaders.Referer = requestReferer;
+        if (sameFamily && cookieContext) {
+          const taskCookie = await getCookies(task.url, cookieContext);
+          if (taskCookie) downloadHeaders.Cookie = taskCookie;
+        }
         const filePayload = {
           downloadSource: {
             type: 'http',
@@ -240,6 +242,9 @@ class TaskQueue {
           startDownload: true,
           queueId: 0,
         };
+        const serializedPayload = JSON.stringify(filePayload);
+        const requestHeaders = { 'Content-Type': 'application/json' };
+        if (options.apiKey) requestHeaders['X-Api-Key'] = options.apiKey;
 
         // Attempt with retries (simple per-file retry with incremental backoff).
         let attempts = 0;
@@ -248,12 +253,10 @@ class TaskQueue {
         while (attempts <= perFileRetry && !success) {
           try {
             attempts++;
-            const requestHeaders = { 'Content-Type': 'application/json' };
-            if (options.apiKey) requestHeaders['X-Api-Key'] = options.apiKey;
             const resp = await fetchWithTimeout(endpoint, {
               method: 'POST',
               headers: requestHeaders,
-              body: JSON.stringify(filePayload),
+              body: serializedPayload,
               credentials: 'omit',
               redirect: 'error',
             }, BACKEND_REQUEST_TIMEOUT_MS);
@@ -345,6 +348,13 @@ async function dispatchAllToBackend(tasks, backendCfg, context) {
     );
   };
 
+  let originHost = '';
+  try {
+    if (context.origin) originHost = new URL(context.origin).hostname.toLowerCase();
+  } catch { originHost = ''; }
+  const requestReferer = context.referer
+    || `${context.origin}/${encodeURIComponent(context.service)}/user/${encodeURIComponent(context.userId)}/post/${encodeURIComponent(context.postId)}`;
+
   GLOBAL_TASK_QUEUE.setConcurrency(concurrency);
   for (let offset = 0; offset < tasks.length; offset += perPostFileLimit) {
     const batch = tasks.slice(offset, offset + perPostFileLimit);
@@ -353,11 +363,12 @@ async function dispatchAllToBackend(tasks, backendCfg, context) {
         endpoint,
         cookieContext: context.cookieContext,
         origin: context.origin,
+        originHost,
         service: context.service,
         userId: context.userId,
         postId: context.postId,
         headers: context.headers,
-        referer: context.referer,
+        referer: requestReferer,
         perFileRetry,
         sendProgress,
         apiKey: backendCfg.apiKey || '',
@@ -583,12 +594,21 @@ function forEachBoundedStartTag(input, acceptedNames, visitor) {
   }
 }
 
+function isHtmlSpaceCode(code) {
+  return code === 32 || (code >= 9 && code <= 13) || code === 160;
+}
+
+function isHtmlAttrStopCode(code, includeSlash) {
+  return isHtmlSpaceCode(code) || code === 34 || code === 39 || code === 61
+    || code === 60 || code === 62 || code === 96 || (includeSlash && code === 47);
+}
+
 function extractTagAttrs(tagText) {
   const attrs = Object.create(null);
   let cursor = 1;
-  while (cursor < tagText.length && !/\s/.test(tagText[cursor]) && tagText[cursor] !== '>') cursor++;
+  while (cursor < tagText.length && !isHtmlSpaceCode(tagText.charCodeAt(cursor)) && tagText[cursor] !== '>') cursor++;
   while (cursor < tagText.length) {
-    while (cursor < tagText.length && /\s/.test(tagText[cursor])) cursor++;
+    while (cursor < tagText.length && isHtmlSpaceCode(tagText.charCodeAt(cursor))) cursor++;
     if (cursor >= tagText.length || tagText[cursor] === '>') break;
     if (tagText[cursor] === '/') {
       cursor++;
@@ -596,19 +616,18 @@ function extractTagAttrs(tagText) {
     }
 
     const nameStart = cursor;
-    while (cursor < tagText.length
-      && !/[\s"'=<>`/]/.test(tagText[cursor])) cursor++;
+    while (cursor < tagText.length && !isHtmlAttrStopCode(tagText.charCodeAt(cursor), true)) cursor++;
     if (cursor === nameStart) {
       cursor++;
       continue;
     }
     const name = tagText.slice(nameStart, cursor).toLowerCase();
-    while (cursor < tagText.length && /\s/.test(tagText[cursor])) cursor++;
+    while (cursor < tagText.length && isHtmlSpaceCode(tagText.charCodeAt(cursor))) cursor++;
 
     let value = '';
     if (tagText[cursor] === '=') {
       cursor++;
-      while (cursor < tagText.length && /\s/.test(tagText[cursor])) cursor++;
+      while (cursor < tagText.length && isHtmlSpaceCode(tagText.charCodeAt(cursor))) cursor++;
       const quote = tagText[cursor] === '"' || tagText[cursor] === "'" ? tagText[cursor++] : '';
       const valueStart = cursor;
       if (quote) {
@@ -616,7 +635,7 @@ function extractTagAttrs(tagText) {
         value = tagText.slice(valueStart, cursor);
         if (tagText[cursor] === quote) cursor++;
       } else {
-        while (cursor < tagText.length && !/[\s"'=<>`]/.test(tagText[cursor])) cursor++;
+        while (cursor < tagText.length && !isHtmlAttrStopCode(tagText.charCodeAt(cursor), false)) cursor++;
         value = tagText.slice(valueStart, cursor);
       }
     }

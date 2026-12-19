@@ -202,11 +202,25 @@ export const UTIL = {
     while (cursor < content.length && result.length < MAX_EXTERNAL_LINKS
         && examined < MAX_LINK_CANDIDATES) {
       let schemeLength = 0;
-      while (cursor < content.length && !(schemeLength = httpSchemeLengthAt(content, cursor))) cursor++;
+      let start = -1;
+      while (cursor < content.length) {
+        const sep = content.indexOf('://', cursor);
+        if (sep === -1) break;
+        if (sep - 5 >= cursor && (content.charCodeAt(sep - 1) | 32) === 115 && matchesAsciiIgnoreCase(content, sep - 5, 'http')) {
+          start = sep - 5;
+          schemeLength = 8;
+          break;
+        }
+        if (sep - 4 >= cursor && matchesAsciiIgnoreCase(content, sep - 4, 'http')) {
+          start = sep - 4;
+          schemeLength = 7;
+          break;
+        }
+        cursor = sep + 3;
+      }
       if (!schemeLength) break;
 
-      const start = cursor;
-      let scan = cursor + schemeLength;
+      let scan = start + schemeLength;
       let decodedLength = schemeLength;
       let significantLength = schemeLength;
       let significantRawEnd = scan;

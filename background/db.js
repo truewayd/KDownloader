@@ -33,10 +33,12 @@ const MAX_FLAG_KEY_LENGTH = 4 * MAX_FLAG_IDENTITY_LENGTH + 7;
 const MAX_CREATOR_FLAGS_BYTES = 2 * 1024 * 1024;
 const HISTORY_SOURCES = new Set(["default", "coomerfans"]);
 const ISO_TIMESTAMP_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|([+-])(\d{2}):(\d{2}))$/i;
+const UTF8_ENCODER = new TextEncoder();
 
 let historyDbPromise = null;
 let revisionCounter = 0;
 let activeGenerationCache;
+let legacyPawchiveCache = { generation: undefined, hasLegacy: true };
 
 function requestToPromise(request) {
   return new Promise((resolve, reject) => {
@@ -90,6 +92,7 @@ function openHistoryDB() {
         db.close();
         historyDbPromise = null;
         activeGenerationCache = undefined;
+        legacyPawchiveCache = { generation: undefined, hasLegacy: true };
       };
       resolve(db);
     };
@@ -463,7 +466,7 @@ export async function beginImportSession(envelope) {
 }
 
 async function calculateImportChunkDigest(records) {
-  const bytes = new TextEncoder().encode(JSON.stringify(records));
+  const bytes = UTF8_ENCODER.encode(JSON.stringify(records));
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(digest), (value) => value.toString(16).padStart(2, "0")).join("");
 }
@@ -624,6 +627,7 @@ export async function commitImportSession(sessionId) {
     throw operationError || error;
   }
   activeGenerationCache = activeGenerationAfterCommit;
+  legacyPawchiveCache = { generation: undefined, hasLegacy: true };
   if (!committedNow) return true;
   await safeIncrementStorageVersion();
   if (previousGeneration !== sessionId) {
@@ -714,9 +718,30 @@ export async function getImportSessionStatus(sessionId) {
   };
 }
 
+async function hasLegacyPawchiveRecords(db, generation) {
+  if (legacyPawchiveCache.generation === generation) {
+    return legacyPawchiveCache.hasLegacy;
+  }
+  const storeName = generation ? IMPORT_STORE : HISTORY_STORE;
+  const transaction = db.transaction(storeName, "readonly");
+  const store = transaction.objectStore(storeName);
+  if (typeof store.getKey !== "function") {
+    legacyPawchiveCache = { generation, hasLegacy: true };
+    return true;
+  }
+  const range = generation
+    ? IDBKeyRange.bound([generation, "pawchive", ""], [generation, "pawchive", []])
+    : IDBKeyRange.bound(["pawchive", ""], ["pawchive", []]);
+  const foundKey = await requestToPromise(store.getKey(range));
+  const hasLegacy = foundKey !== undefined;
+  legacyPawchiveCache = { generation, hasLegacy };
+  return hasLegacy;
+}
+
 export async function getDownloadedStatus(service, userId, postId, source) {
   const db = await openHistoryDB();
   const generation = await getActiveGeneration();
+  const needLegacyShared = usesSharedHistorySource(source) && await hasLegacyPawchiveRecords(db, generation);
   const storeName = generation ? IMPORT_STORE : HISTORY_STORE;
   const transaction = db.transaction(storeName, "readonly");
   const store = transaction.objectStore(storeName);
@@ -725,7 +750,7 @@ export async function getDownloadedStatus(service, userId, postId, source) {
       ? generationKey(generation, service, userId, postId, source)
       : historyKey(service, userId, postId, source)
   ));
-  const legacyShared = usesSharedHistorySource(source)
+  const legacyShared = needLegacyShared
     ? requestToPromise(store.get(
         generation
           ? legacySharedGenerationKey(generation, service, userId, postId)
@@ -745,23 +770,27 @@ export async function getDownloadedStatusesMany(items = []) {
     throw new Error(`History status batch exceeds ${MAX_HISTORY_BATCH_ITEMS} items`);
   }
   const uniqueItems = new Map();
-  const encoder = new TextEncoder();
   let identityBytes = 2;
+  let anySharedSource = false;
   for (const item of input) {
     if (!item || !item.service || !item.userId || !item.postId) continue;
     const key = historyKey(item.service, item.userId, item.postId, item.source);
     const serializedKey = JSON.stringify(key);
-    identityBytes += encoder.encode(serializedKey).byteLength + 1;
+    identityBytes += UTF8_ENCODER.encode(serializedKey).byteLength + 1;
     if (identityBytes > MAX_HISTORY_BATCH_BYTES) {
       throw new Error("History status batch exceeds the 16 MiB safety limit");
     }
     const existing = uniqueItems.get(serializedKey);
+    const isShared = key[0] === "default";
+    if (isShared) anySharedSource = true;
     uniqueItems.set(serializedKey, {
+      key,
+      serializedKey,
       source: key[0],
       service: key[1],
       userId: key[2],
       postId: key[3],
-      readLegacyShared: !!existing?.readLegacyShared || usesSharedHistorySource(item.source),
+      readLegacyShared: !!existing?.readLegacyShared || isShared,
     });
   }
   const validItems = Array.from(uniqueItems.values());
@@ -769,24 +798,21 @@ export async function getDownloadedStatusesMany(items = []) {
 
   const db = await openHistoryDB();
   const generation = await getActiveGeneration();
+  const needLegacyShared = anySharedSource && await hasLegacyPawchiveRecords(db, generation);
   const storeName = generation ? IMPORT_STORE : HISTORY_STORE;
   const transaction = db.transaction(storeName, "readonly");
   const done = transactionToPromise(transaction);
   const primaryResults = new Array(validItems.length);
-  const legacySharedResults = new Array(validItems.length);
+  const legacySharedResults = needLegacyShared ? new Array(validItems.length) : null;
   const store = transaction.objectStore(storeName);
   validItems.forEach((item, index) => {
-    const request = store.get(
-      generation
-        ? generationKey(generation, item.service, item.userId, item.postId, item.source)
-        : historyKey(item.service, item.userId, item.postId, item.source)
-    );
+    const request = store.get(generation ? [generation, ...item.key] : item.key);
     request.onsuccess = () => { primaryResults[index] = request.result; };
-    if (item.readLegacyShared) {
+    if (needLegacyShared && item.readLegacyShared) {
       const legacyRequest = store.get(
         generation
-          ? legacySharedGenerationKey(generation, item.service, item.userId, item.postId)
-          : legacySharedHistoryKey(item.service, item.userId, item.postId)
+          ? [generation, "pawchive", item.service, item.userId, item.postId]
+          : ["pawchive", item.service, item.userId, item.postId]
       );
       legacyRequest.onsuccess = () => { legacySharedResults[index] = legacyRequest.result; };
     }
@@ -794,8 +820,9 @@ export async function getDownloadedStatusesMany(items = []) {
   await done;
   const statuses = {};
   validItems.forEach((item, index) => {
-    statuses[downloadedItemKey(item.service, item.userId, item.postId, item.source)] =
-      preferredHistoryStatus([primaryResults[index], legacySharedResults[index]]);
+    statuses[item.serializedKey] = legacySharedResults
+      ? preferredHistoryStatus([primaryResults[index], legacySharedResults[index]])
+      : preferredHistoryStatus([primaryResults[index]]);
   });
   return statuses;
 }
@@ -969,8 +996,7 @@ export async function exportDB(maxBytes = Infinity) {
     const exportSession = await beginHistoryExport();
     const prefix = `{"schemaVersion":${HISTORY_SCHEMA_VERSION},"exportedAt":${JSON.stringify(exportSession.exportedAt)},"records":[`;
     const suffix = ']}';
-    const encoder = new TextEncoder();
-    let bytes = encoder.encode(prefix).byteLength + encoder.encode(suffix).byteLength;
+    let bytes = UTF8_ENCODER.encode(prefix).byteLength + UTF8_ENCODER.encode(suffix).byteLength;
     const chunks = [prefix];
     let afterKey = null;
     let hasRecords = false;
@@ -989,7 +1015,7 @@ export async function exportDB(maxBytes = Infinity) {
       }
       if (pageParts.length > 0) {
         const pageText = pageParts.join('');
-        const pageBytes = encoder.encode(pageText).byteLength;
+        const pageBytes = UTF8_ENCODER.encode(pageText).byteLength;
         if (bytes + pageBytes > byteLimit) {
           throw new Error(`History export exceeds the ${byteLimit} byte safety limit`);
         }
@@ -1153,7 +1179,7 @@ export async function getHistoryExportPage(
               const records = [];
               let bytes = 2;
               for (const record of candidates) {
-                const recordBytes = JSON.stringify(record).length * 2 + 1;
+                const recordBytes = estimateRecordBytes(record);
                 if (records.length > 0 && bytes + recordBytes > byteLimit) break;
                 records.push(record);
                 bytes += recordBytes;
@@ -1208,7 +1234,7 @@ export async function getHistoryExportPage(
               return;
             }
             const record = generation ? stripGeneration(cursor.value) : cursor.value;
-            const recordBytes = JSON.stringify(record).length * 2 + 1;
+            const recordBytes = estimateRecordBytes(record);
             if (records.length > 0 && bytes + recordBytes > byteLimit) {
               finish(false);
               return;
@@ -1308,7 +1334,7 @@ async function loadCreatorFlags() {
     if (!Object.hasOwn(raw, key)) continue;
     const value = raw[key];
     if (key.length > MAX_FLAG_KEY_LENGTH || value !== true) continue;
-    const entryBytes = new TextEncoder().encode(JSON.stringify(key)).byteLength + 6;
+    const entryBytes = UTF8_ENCODER.encode(JSON.stringify(key)).byteLength + 6;
     if (count >= MAX_CREATOR_FLAGS || bytes + entryBytes > MAX_CREATOR_FLAGS_BYTES) {
       overflow = true;
       continue;
@@ -1326,7 +1352,7 @@ async function loadCreatorFlags() {
 }
 
 async function saveCreatorFlags(flags) {
-  if (new TextEncoder().encode(JSON.stringify(flags)).byteLength > MAX_CREATOR_FLAGS_BYTES) {
+  if (UTF8_ENCODER.encode(JSON.stringify(flags)).byteLength > MAX_CREATOR_FLAGS_BYTES) {
     throw new Error("Creator flags exceed the 2 MiB storage safety limit");
   }
   await chrome.storage.local.set({ [CREATOR_FLAG_KEY]: flags });
@@ -1344,16 +1370,17 @@ export async function getCreatorFlagsMany(items = []) {
   if (Array.isArray(items) && items.length > MAX_HISTORY_BATCH_ITEMS) {
     throw new Error(`Creator flag batch exceeds ${MAX_HISTORY_BATCH_ITEMS} items`);
   }
-  const { raw: flags } = await loadCreatorFlags();
+  const r = await chrome.storage.local.get(CREATOR_FLAG_KEY);
+  const raw = r[CREATOR_FLAG_KEY];
+  const flags = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
   const result = {};
-  const encoder = new TextEncoder();
   let identityBytes = 2;
   for (const item of Array.isArray(items) ? items : []) {
     if (!item || !item.service || !item.userId) continue;
     const service = normalizeFlagIdentity(item.service, "service");
     const userId = normalizeFlagIdentity(item.userId, "userId");
     const key = JSON.stringify([service, userId]);
-    identityBytes += encoder.encode(key).byteLength + 6;
+    identityBytes += UTF8_ENCODER.encode(key).byteLength + 6;
     if (identityBytes > MAX_CREATOR_FLAGS_BYTES) {
       throw new Error("Creator flag request exceeds the 2 MiB safety limit");
     }

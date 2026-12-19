@@ -13,6 +13,7 @@ import {
 } from './constants.js';
 import { hasUnpairedSurrogate } from './util.js';
 
+const UTF8_ENCODER = new TextEncoder();
 let configMutationQueue = Promise.resolve();
 let trueDownRuleSyncRevision = 0;
 
@@ -380,21 +381,28 @@ export function saveDownloadRulesConfig(cfg) {
 async function writeDownloadRulesConfig(cfg) {
   const current = await readDownloadRulesConfig();
   const next = normalizeDownloadRulesConfig(cfg, current);
-  if (new TextEncoder().encode(JSON.stringify(next)).length > 8000) throw new Error('Download filter settings exceed the storage limit');
+  if (UTF8_ENCODER.encode(JSON.stringify(next)).length > 8000) throw new Error('Download filter settings exceed the storage limit');
   trueDownRuleSyncRevision++;
   await chrome.storage.sync.set({ [DOWNLOAD_RULES_CONFIG_KEY]: next });
   return next;
 }
 
 export function captureTrueDownRuleSync() {
-  return withConfigMutation(async () => ({ config: await readDownloadRulesConfig(),
-    backend: await readBackendConfig(), revision: trueDownRuleSyncRevision }));
+  return withConfigMutation(async () => {
+    const [config, backend] = await Promise.all([
+      readDownloadRulesConfig(),
+      readBackendConfig(),
+    ]);
+    return { config, backend, revision: trueDownRuleSyncRevision };
+  });
 }
 
 export function commitTrueDownDownloadRules(snapshot, rules) {
   return withConfigMutation(async () => {
-    const current = await readDownloadRulesConfig();
-    const backend = await readBackendConfig();
+    const [current, backend] = await Promise.all([
+      readDownloadRulesConfig(),
+      readBackendConfig(),
+    ]);
     const sameBackend = ['enabled', 'backendType', 'protocol', 'host', 'port', 'apiKey']
       .every(key => backend[key] === snapshot.backend[key]);
     if (!current.syncFromTrueDown || trueDownRuleSyncRevision !== snapshot.revision || !sameBackend

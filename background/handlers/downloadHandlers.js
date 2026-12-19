@@ -134,6 +134,9 @@ async function runSingleDownload(item, sender, tabId) {
 
 let linkProcessingQueue = Promise.resolve();
 function processExternalLinks(links, options = {}) {
+  if (!Array.isArray(links) || links.length === 0) {
+    return Promise.resolve({ externalLinks: [], dispatchedExternalLinks: [], attemptedExternalLinks: [] });
+  }
   const run = linkProcessingQueue.then(async () => {
     const config = await loadLinkHandlingConfig();
     const unique = [...new Set(links)].slice(0, MAX_BATCH_EXTERNAL_LINKS);
@@ -397,6 +400,7 @@ function itemPostUrl(item, senderUrl) {
 function createExternalLinkAccumulator() {
   return {
     entries: [],
+    entriesByUrl: new Map(),
     outputLinks: new Set(),
     textBytes: 1,
   };
@@ -433,7 +437,7 @@ function collectExternalLinkEntries(accumulator, item, result, senderUrl) {
     if (!url) continue;
     if (accumulator.outputLinks.has(url)) {
       if (dispatched.has(value)) {
-        const existing = accumulator.entries.find(entry => entry.url === url);
+        const existing = accumulator.entriesByUrl.get(url);
         if (existing) existing.dispatched = true;
       }
       continue;
@@ -446,6 +450,7 @@ function collectExternalLinkEntries(accumulator, item, result, senderUrl) {
       entry.sourceUrl = sourceUrl;
     }
     accumulator.entries.push(entry);
+    accumulator.entriesByUrl.set(url, entry);
   }
 }
 
@@ -499,7 +504,9 @@ async function runLinksOnlyBatch(items, sender, scope = {}) {
       processed++;
       updateProcessed(batchId, 1);
       broadcastBatchProgress(scope, processed, total, tabId);
-      await delay(200);
+      const didNetworkFetch = item.source === "coomerfans"
+        || (!(item.postData && typeof item.postData === "object") && item.site !== "pawchive");
+      if (didNetworkFetch && processed < total) await delay(200);
     }
 
     let dmError;
@@ -613,7 +620,7 @@ async function runDownloadBatch(items, sender, scope = {}) {
       processed++;
       updateProcessed(batchId, 1);
       broadcastBatchProgress(progressScope, processed, total, tabId);
-      await delay(200);
+      if (processed < total) await delay(200);
     }
 
     if (historyRecords.length > 0) {

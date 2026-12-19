@@ -28,6 +28,7 @@ const CLOUDFLARE_BODY_MARKERS = [
   'attention required! | cloudflare',
   'just a moment...',
 ];
+const UTF8_ENCODER = new TextEncoder();
 
 let lastPawchiveCloudflareNoticeAt = 0;
 let pawchiveCloudflareNoticePromise = null;
@@ -126,17 +127,24 @@ function isPawchiveDmsUrl(url) {
 function looksLikeCloudflareBlock(response, bodyText) {
   const status = Number(response && response.status) || 0;
   const mitigated = getHeader(response, 'cf-mitigated');
+  const responseUrl = String(response && response.url || '').toLowerCase();
+  if (mitigated === 'challenge' || responseUrl.includes('/cdn-cgi/challenge-platform/')) return true;
+
   const server = getHeader(response, 'server');
   const cfRay = getHeader(response, 'cf-ray');
-  const contentType = getHeader(response, 'content-type');
-  const responseUrl = String(response && response.url || '').toLowerCase();
-  const normalizedBody = String(bodyText || '').slice(0, 256 * 1024).toLowerCase();
-  const hasMarker = CLOUDFLARE_BODY_MARKERS.some((marker) => normalizedBody.includes(marker));
-
-  if (mitigated === 'challenge' || responseUrl.includes('/cdn-cgi/challenge-platform/')) return true;
-  if (hasMarker) return true;
   if ((status === 403 || status === 429) && (server.includes('cloudflare') || cfRay)) return true;
-  return status === 403 && contentType.includes('text/html');
+
+  const contentType = getHeader(response, 'content-type');
+  if (status === 403 && contentType.includes('text/html')) return true;
+
+  const rawBody = String(bodyText || '');
+  if (!rawBody) return false;
+  // Normal JSON 200 responses cannot be HTML challenge pages unless an HTML payload was returned.
+  if (status >= 200 && status < 300 && contentType.includes('application/json') && !rawBody.trimStart().startsWith('<')) {
+    return false;
+  }
+  const normalizedBody = rawBody.slice(0, 256 * 1024).toLowerCase();
+  return CLOUDFLARE_BODY_MARKERS.some((marker) => normalizedBody.includes(marker));
 }
 
 async function hasCloudflareClearanceCookie() {
@@ -636,25 +644,38 @@ export async function getCookies(value, context) {
     details = { domain };
   }
   let cookies;
-  try {
-    cookies = await chrome.cookies.getAll(details);
-  } catch (_) {
-    console.warn('[Background] Browser cookies could not be read');
-    return '';
-  }
-  if (details.url && context?.partitionKey) {
+  const includePartitioned = !!(details.url && context?.partitionKey);
+  if (includePartitioned) {
     // Chrome's default lookup omits partitioned cookies, including modern
     // cf_clearance. Never query a wildcard partition or another browser store.
+    const [unpartitionedResult, partitionedResult] = await Promise.all([
+      chrome.cookies.getAll(details).then(
+        value => ({ ok: true, value }),
+        () => ({ ok: false, value: null })
+      ),
+      chrome.cookies.getAll({ ...details, partitionKey: context.partitionKey }).catch(() => null),
+    ]);
+    if (!unpartitionedResult.ok) {
+      console.warn('[Background] Browser cookies could not be read');
+      return '';
+    }
+    cookies = Array.isArray(unpartitionedResult.value) ? unpartitionedResult.value : [];
+    if (Array.isArray(partitionedResult) && partitionedResult.length > 0) {
+      cookies = [...cookies, ...partitionedResult.filter(cookie => cookie.partitionKey?.hasCrossSiteAncestor !== true)];
+    }
+  } else {
     try {
-      const partitioned = await chrome.cookies.getAll({ ...details, partitionKey: context.partitionKey });
-      cookies = [...cookies, ...partitioned.filter(cookie => cookie.partitionKey?.hasCrossSiteAncestor !== true)];
-    } catch (_) { /* Older browsers retain the unpartitioned-cookie path. */ }
+      cookies = await chrome.cookies.getAll(details);
+    } catch (_) {
+      console.warn('[Background] Browser cookies could not be read');
+      return '';
+    }
   }
   cookies = (Array.isArray(cookies) ? cookies : []).slice().sort((a, b) => (b.path?.length || 0) - (a.path?.length || 0));
   const pairs = [];
   const seen = new Set();
   let bytes = 0;
-  for (const cookie of Array.isArray(cookies) ? cookies : []) {
+  for (const cookie of cookies) {
     const name = String(cookie?.name || '');
     const value = String(cookie?.value || '');
     if (!name || /[\0-\x20\x7f;=]/.test(name) || /[\0-\x1f\x7f;]/.test(value)) continue;
@@ -662,7 +683,7 @@ export async function getCookies(value, context) {
     const identity = JSON.stringify([name, value, cookie.domain, cookie.path]);
     if (seen.has(identity)) continue;
     seen.add(identity);
-    const pairBytes = new TextEncoder().encode(pair).byteLength + (pairs.length > 0 ? 2 : 0);
+    const pairBytes = UTF8_ENCODER.encode(pair).byteLength + (pairs.length > 0 ? 2 : 0);
     if (bytes + pairBytes > MAX_FORWARDED_COOKIE_HEADER_BYTES) {
       throw new Error('Site cookies exceed the 64 KiB forwarding safety limit');
     }

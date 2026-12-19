@@ -39,9 +39,10 @@ export async function readLinkRecords(values) {
   const db = await openDatabase();
   return new Promise((resolve, reject) => {
     const tx = db.transaction('links', 'readonly');
+    const store = tx.objectStore('links');
     const found = {};
     for (const key of keys) {
-      const request = tx.objectStore('links').get(key);
+      const request = store.get(key);
       request.onsuccess = () => { if (request.result) found[key] = request.result; };
     }
     tx.oncomplete = () => resolve(found);
@@ -55,18 +56,23 @@ export async function writeLinkRecords(values, status = 'extracted') {
   const keys = [...new Set(values.map(completeLinkKey).filter(Boolean))];
   if (!keys.length) return { count: 0 };
   const db = await openDatabase();
+  const now = Date.now();
   return new Promise((resolve, reject) => {
     const tx = db.transaction('links', 'readwrite');
     const store = tx.objectStore('links');
+    const hasGetKey = typeof store.getKey === 'function';
     for (const url of keys) {
-      if (status === 'remove') store.delete(url);
-      else {
-        const read = store.get(url);
+      if (status === 'remove') {
+        store.delete(url);
+      } else if (status === 'extracted') {
+        const read = hasGetKey ? store.getKey(url) : store.get(url);
         read.onsuccess = () => {
           // A TXT declaration must not erase a known backend outcome.
-          if (status === 'extracted' && read.result) return;
-          store.put({ url, status, updatedAt: Date.now() });
+          if (read.result !== undefined) return;
+          store.put({ url, status, updatedAt: now });
         };
+      } else {
+        store.put({ url, status, updatedAt: now });
       }
     }
     tx.oncomplete = () => resolve({ count: keys.length });

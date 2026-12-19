@@ -5,6 +5,7 @@ const SNAPSHOT_WRITE_INTERVAL_MS = 500;
 const RUNTIME_EMIT_INTERVAL_MS = 100;
 const aggregate = { total: 0, processed: 0, acked: 0 };
 let pendingSnapshot = null;
+let lastWrittenSnapshot = null;
 let snapshotWriteTimer = null;
 let pendingRuntimeProgress = null;
 let runtimeEmitTimer = null;
@@ -49,6 +50,13 @@ function emitGlobalProgress(immediate = false) {
 }
 
 function writeProgressSnapshot(snapshot) {
+  if (lastWrittenSnapshot
+      && lastWrittenSnapshot.total === snapshot.total
+      && lastWrittenSnapshot.processed === snapshot.processed
+      && lastWrittenSnapshot.acked === snapshot.acked) {
+    return;
+  }
+  lastWrittenSnapshot = { ...snapshot };
   try {
     chrome.storage.local.set(
       {

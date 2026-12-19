@@ -44,12 +44,15 @@ export function pawchiveDmsUrl(service, userId) {
   return `${PAW.ORIGIN}/${requiredPart(service, 'service')}/user/${requiredPart(userId, 'user id')}/dms`;
 }
 
+const NAMED_HTML_ENTITIES = Object.freeze({
+  amp: '&', apos: "'", gt: '>', lt: '<', nbsp: ' ', quot: '"',
+});
+
 function decodeHtmlEntities(value) {
-  const named = {
-    amp: '&', apos: "'", gt: '>', lt: '<', nbsp: ' ', quot: '"',
-  };
-  return String(value || '').replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (entity, code) => {
-    if (code[0] !== '#') return named[code.toLowerCase()] ?? entity;
+  const text = String(value || '');
+  if (!text.includes('&')) return text;
+  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (entity, code) => {
+    if (code[0] !== '#') return NAMED_HTML_ENTITIES[code.toLowerCase()] ?? entity;
     const numeric = code[1].toLowerCase() === 'x'
       ? Number.parseInt(code.slice(2), 16)
       : Number.parseInt(code.slice(1), 10);
@@ -60,6 +63,15 @@ function decodeHtmlEntities(value) {
       ? String.fromCodePoint(numeric)
       : '\ufffd';
   });
+}
+
+function isHtmlSpaceCode(code) {
+  return code === 32 || (code >= 9 && code <= 13) || code === 160;
+}
+
+function isHtmlAttrStopCode(code, includeSlash) {
+  return isHtmlSpaceCode(code) || code === 34 || code === 39 || code === 61
+    || code === 60 || code === 62 || code === 96 || (includeSlash && code === 47);
 }
 
 function isHtmlNameCode(code) {
@@ -141,7 +153,7 @@ function scanHtmlTags(input, visitor) {
     }
 
     let slash = end - 1;
-    while (slash > nameEnd && /\s/.test(source[slash])) slash--;
+    while (slash > nameEnd && isHtmlSpaceCode(source.charCodeAt(slash))) slash--;
     const token = { start, end: end + 1, name, closing, selfClosing: source[slash] === '/' };
     if (visitor(token, source) === false) return;
     cursor = end + 1;
@@ -154,25 +166,25 @@ function htmlAttribute(source, token, targetName, maxLength = MAX_HTML_TAG_LENGT
   let cursor = token.start + 1 + (token.closing ? 1 : 0);
   while (cursor < token.end && isHtmlNameCode(source.charCodeAt(cursor))) cursor++;
   while (cursor < token.end) {
-    while (cursor < token.end && /\s/.test(source[cursor])) cursor++;
+    while (cursor < token.end && isHtmlSpaceCode(source.charCodeAt(cursor))) cursor++;
     if (cursor >= token.end || source[cursor] === '>') return '';
     if (source[cursor] === '/') {
       cursor++;
       continue;
     }
     const nameStart = cursor;
-    while (cursor < token.end && !/[\s"'=<>`/]/.test(source[cursor])) cursor++;
+    while (cursor < token.end && !isHtmlAttrStopCode(source.charCodeAt(cursor), true)) cursor++;
     if (cursor === nameStart) {
       cursor++;
       continue;
     }
     const name = source.slice(nameStart, cursor).toLowerCase();
-    while (cursor < token.end && /\s/.test(source[cursor])) cursor++;
+    while (cursor < token.end && isHtmlSpaceCode(source.charCodeAt(cursor))) cursor++;
     let valueStart = cursor;
     let valueEnd = cursor;
     if (source[cursor] === '=') {
       cursor++;
-      while (cursor < token.end && /\s/.test(source[cursor])) cursor++;
+      while (cursor < token.end && isHtmlSpaceCode(source.charCodeAt(cursor))) cursor++;
       const quote = source[cursor] === '"' || source[cursor] === "'" ? source[cursor++] : '';
       valueStart = cursor;
       if (quote) {
@@ -180,7 +192,7 @@ function htmlAttribute(source, token, targetName, maxLength = MAX_HTML_TAG_LENGT
         valueEnd = cursor;
         if (source[cursor] === quote) cursor++;
       } else {
-        while (cursor < token.end && !/[\s"'=<>`]/.test(source[cursor])) cursor++;
+        while (cursor < token.end && !isHtmlAttrStopCode(source.charCodeAt(cursor), false)) cursor++;
         valueEnd = cursor;
       }
     }
@@ -195,9 +207,9 @@ function hasClassToken(source, token, target) {
   const classes = htmlAttribute(source, token, 'class');
   let cursor = 0;
   while (cursor < classes.length) {
-    while (cursor < classes.length && /\s/.test(classes[cursor])) cursor++;
+    while (cursor < classes.length && isHtmlSpaceCode(classes.charCodeAt(cursor))) cursor++;
     const start = cursor;
-    while (cursor < classes.length && !/\s/.test(classes[cursor])) cursor++;
+    while (cursor < classes.length && !isHtmlSpaceCode(classes.charCodeAt(cursor))) cursor++;
     if (classes.slice(start, cursor) === target) return true;
   }
   return false;
