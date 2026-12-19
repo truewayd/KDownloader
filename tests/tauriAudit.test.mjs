@@ -67,6 +67,7 @@ test("settings loaded after navigation initialize once on return and retain late
     loadServerTaskDefaults: () => new Promise(resolve => { finish = resolve; }),
     loadServerRuntimeSettings: async () => {}, loadServerDownloadRules() {}, loadFileGroupsEditor() {},
     loadStartupSettings() {}, loadStorageLocation() {}, loadResolverModules() {}, loadSystemUpdateState() {},
+    scheduleLANRefresh() {},
     loadTrackerResearchSettings() {}, loadAuthSettings() {}, renderTrackerResearchSettings() {},
     renderSettingsCategory: page => renders.push(page),
   });

@@ -20,16 +20,19 @@ var ErrBrowserImportBusy = errors.New("browser import queue is full or stopping"
 
 // BrowserImportItem contains private credentials; it is never a task snapshot.
 type BrowserImportItem struct {
-	Link         string            `json:"link"`
-	Name         string            `json:"name"`
-	Headers      map[string]string `json:"headers"`
-	DownloadPage string            `json:"downloadPage"`
-	Media        *MediaOptions     `json:"media,omitempty"`
+	Link         string                     `json:"link"`
+	Name         string                     `json:"name"`
+	Headers      map[string]string          `json:"headers"`
+	DownloadPage string                     `json:"downloadPage"`
+	Media        *MediaOptions              `json:"media,omitempty"`
+	Options      *Aria2Opts                 `json:"options,omitempty"`
+	Modules      map[string]json.RawMessage `json:"modules,omitempty"`
 }
 
 type browserImportRequest struct {
 	Items  []BrowserImportItem `json:"items"`
 	Paused bool                `json:"paused"`
+	Remote bool                `json:"remote,omitempty"`
 }
 
 type browserImport struct {
@@ -41,25 +44,22 @@ type browserImport struct {
 // AcceptBrowserImport acknowledges only a committed inbox entry. Resolution
 // belongs to the manager lifetime, not the extension's 500 ms HTTP request.
 func (m *Manager) AcceptBrowserImport(ctx context.Context, items []BrowserImportItem, paused bool) error {
-	if len(items) == 0 || len(items) > 256 {
-		return &ValidationError{Message: "browser imports require 1 to 256 items"}
+	return m.acceptBrowserImport(ctx, "", items, paused)
+}
+
+var ErrLANImportConflict = errors.New("LAN assignment ID already used for a different request")
+
+func (m *Manager) AcceptLANImport(ctx context.Context, id string, items []BrowserImportItem, paused bool) error {
+	if id == "" {
+		return &ValidationError{Message: "assignment ID is required"}
 	}
-	for _, item := range items {
-		opts := Aria2Opts{Media: item.Media}
-		if err := m.validateEngineOptions(opts); err != nil {
-			return err
-		}
-		identity := normalizeRequest(item.Link, item.Name, "", m.defaultDir, item.Headers, item.DownloadPage, 0, opts)
-		if err := validateRequest(identity); err != nil {
-			return err
-		}
-	}
-	data, err := json.Marshal(browserImportRequest{Items: items, Paused: paused})
+	return m.acceptBrowserImport(ctx, id, items, paused)
+}
+
+func (m *Manager) acceptBrowserImport(ctx context.Context, id string, items []BrowserImportItem, paused bool) error {
+	data, err := m.browserImportData(items, paused, id != "")
 	if err != nil {
 		return err
-	}
-	if len(data) > maxBrowserImportBytes {
-		return &ValidationError{Message: "browser import exceeds 1 MiB"}
 	}
 	m.importMu.Lock()
 	defer m.importMu.Unlock()
@@ -69,11 +69,49 @@ func (m *Manager) AcceptBrowserImport(ctx context.Context, items []BrowserImport
 	if m.lifecycleCtx.Err() != nil {
 		return ErrBrowserImportBusy
 	}
-	if err := m.store.enqueueBrowserImport(data); err != nil {
+	if err := m.store.enqueueBrowserImportWithReceipt(data, id); err != nil {
 		return err
 	}
 	m.wakeBrowserImports()
 	return nil
+}
+
+func (m *Manager) ValidateLANImport(items []BrowserImportItem, paused bool) error {
+	_, err := m.browserImportData(items, paused, true)
+	return err
+}
+
+func (item BrowserImportItem) options() Aria2Opts {
+	var opts Aria2Opts
+	if item.Options != nil {
+		opts = *item.Options
+	}
+	opts.Media = item.Media
+	return opts
+}
+
+func (m *Manager) browserImportData(items []BrowserImportItem, paused, remote bool) ([]byte, error) {
+	if len(items) == 0 || len(items) > 256 {
+		return nil, &ValidationError{Message: "browser imports require 1 to 256 items"}
+	}
+	for _, item := range items {
+		opts := item.options()
+		if err := m.validateEngineOptions(opts); err != nil {
+			return nil, err
+		}
+		identity := normalizeRequest(item.Link, item.Name, "", m.defaultDir, item.Headers, item.DownloadPage, 0, opts)
+		if err := validateRequest(identity); err != nil {
+			return nil, err
+		}
+	}
+	data, err := json.Marshal(browserImportRequest{Items: items, Paused: paused, Remote: remote})
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxBrowserImportBytes {
+		return nil, &ValidationError{Message: "browser import exceeds 1 MiB"}
+	}
+	return data, nil
 }
 
 func (m *Manager) wakeBrowserImports() {
@@ -119,11 +157,16 @@ func (m *Manager) processBrowserImport(entry *browserImport) error {
 		}
 		item := entry.request.Items[index]
 		ctx, cancel := context.WithTimeout(m.lifecycleCtx, 6*time.Minute)
-		opts := Aria2Opts{startPaused: entry.request.Paused, preserveExisting: true, Media: item.Media}
-		result, handled, err := m.AddWithModules(ctx, item.Link, item.Name, "", item.Headers, item.DownloadPage, 0, opts, nil)
+		opts := item.options()
+		folder := ""
+		if entry.request.Remote {
+			folder = m.TaskDefaults().Values.Folder
+		}
+		opts.startPaused, opts.preserveExisting = entry.request.Paused, true
+		result, handled, err := m.AddWithModules(ctx, item.Link, item.Name, folder, item.Headers, item.DownloadPage, 0, opts, item.Modules)
 		if err == nil && !handled {
 			var task *Task
-			task, _, err = m.AddTask(item.Link, item.Name, "", item.Headers, item.DownloadPage, 0, opts)
+			task, _, err = m.AddTask(item.Link, item.Name, folder, item.Headers, item.DownloadPage, 0, opts)
 			if task != nil {
 				result.Tasks = []*Task{task}
 			}
@@ -182,10 +225,72 @@ func (m *Manager) processBrowserImport(entry *browserImport) error {
 }
 
 func (s *recordStore) enqueueBrowserImport(data []byte) error {
+	return s.enqueueBrowserImportWithReceipt(data, "")
+}
+
+func (s *recordStore) enqueueBrowserImportWithReceipt(data []byte, receiptID string) error {
 	digest := sha256.Sum256(data)
 	fingerprint := hex.EncodeToString(digest[:])
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if receiptID == "" {
+		return s.insertBrowserImport(data, fingerprint)
+	}
+	if _, err := s.db.Exec(`PRAGMA synchronous=FULL`); err != nil {
+		return err
+	}
+	defer s.db.Exec(`PRAGMA synchronous=NORMAL`)
+	if _, err := s.db.Exec(`BEGIN IMMEDIATE`); err != nil {
+		return err
+	}
+	defer s.db.Exec(`ROLLBACK`)
+	rows, err := s.db.Query(`SELECT digest FROM lan_import_receipts WHERE id=?`, receiptID)
+	if err != nil {
+		return err
+	}
+	found, err := rows.Next()
+	existing := ""
+	if found {
+		existing = rows.Text(0)
+	}
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	if found {
+		if existing != fingerprint {
+			return ErrLANImportConflict
+		}
+		return nil
+	}
+	now := time.Now()
+	if _, err := s.db.Exec(`DELETE FROM lan_import_receipts WHERE accepted_at < ?`, now.AddDate(0, 0, -14).Unix()); err != nil {
+		return err
+	}
+	rows, err = s.db.Query(`SELECT COUNT(*) FROM lan_import_receipts`)
+	if err != nil {
+		return err
+	}
+	ok, err := rows.Next()
+	full := ok && rows.Int64(0) >= 100000
+	rows.Close()
+	if err != nil || !ok {
+		return fmt.Errorf("read LAN receipt capacity: %v", err)
+	}
+	if full {
+		return ErrBrowserImportBusy
+	}
+	if err := s.insertBrowserImport(data, "lan:"+receiptID); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`INSERT INTO lan_import_receipts(id,digest,accepted_at) VALUES(?,?,?)`, receiptID, fingerprint, now.Unix()); err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`COMMIT`)
+	return err
+}
+
+func (s *recordStore) insertBrowserImport(data []byte, fingerprint string) error {
 	rows, err := s.db.Query(`SELECT id FROM browser_imports WHERE fingerprint=?`, fingerprint)
 	if err != nil {
 		return err
@@ -209,11 +314,13 @@ func (s *recordStore) enqueueBrowserImport(data []byte) error {
 	if count >= maxPendingBrowserImports || size+int64(len(data)) > maxPendingBrowserImportBytes {
 		return ErrBrowserImportBusy
 	}
-	// Only the browser acknowledgement needs a synchronous WAL commit.
-	if _, err := s.db.Exec(`PRAGMA synchronous=FULL`); err != nil {
-		return err
+	// LAN imports already run inside a synchronous receipt transaction.
+	if !strings.HasPrefix(fingerprint, "lan:") {
+		if _, err := s.db.Exec(`PRAGMA synchronous=FULL`); err != nil {
+			return err
+		}
+		defer s.db.Exec(`PRAGMA synchronous=NORMAL`)
 	}
-	defer s.db.Exec(`PRAGMA synchronous=NORMAL`)
 	_, err = s.db.Exec(`INSERT INTO browser_imports(fingerprint,request_json) VALUES(?,?)`, fingerprint, string(data))
 	return err
 }

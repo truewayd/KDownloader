@@ -5,10 +5,11 @@ import (
 	"net/http"
 	"time"
 	"truedown/internal/downloader"
+	"truedown/internal/lantransfer"
 )
 
 // This namespace is deliberately independent of ABDM's integration contract.
-func registerKDownloader(mux *http.ServeMux, dm *downloader.Manager) {
+func registerKDownloader(mux *http.ServeMux, dm *downloader.Manager, relay *lantransfer.Service) {
 	mux.HandleFunc("/system/download-issues", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			w.Header().Set("Allow", "GET")
@@ -25,6 +26,11 @@ func registerKDownloader(mux *http.ServeMux, dm *downloader.Manager) {
 			return
 		}
 		modules := make([]map[string]any, 0, 3)
+		if relay.Mode() == lantransfer.ModeSend {
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, 200, map[string]any{"protocol": "kdownloader.resolve", "version": 1, "resolve": false, "modules": modules})
+			return
+		}
 		for _, module := range dm.Modules() {
 			if module.ID == downloader.DropboxModuleID || module.ID == downloader.GoogleDriveModuleID || module.ID == downloader.MediaFireModuleID {
 				modules = append(modules, map[string]any{"id": module.ID, "enabled": module.Installed})
@@ -37,6 +43,10 @@ func registerKDownloader(mux *http.ServeMux, dm *downloader.Manager) {
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", "POST")
 			http.Error(w, "method not allowed", 405)
+			return
+		}
+		if relay.Mode() == lantransfer.ModeSend {
+			http.Error(w, "local resolver unavailable in LAN forwarding mode", http.StatusConflict)
 			return
 		}
 		var request struct {

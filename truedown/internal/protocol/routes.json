@@ -24,6 +24,9 @@
     "POST"
   ],
   "/settings/collection-layout": ["GET", "POST"],
+  "/settings/lan-transfer": ["GET", "POST"],
+  "/settings/lan-transfer/discover": ["POST"],
+  "/settings/lan-transfer/cancel": ["POST"],
   "/settings/task-defaults": [
     "GET",
     "POST"

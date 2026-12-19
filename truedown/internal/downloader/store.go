@@ -60,6 +60,10 @@ func openRecordStore(path string) (*recordStore, error) {
 			request_json TEXT NOT NULL,
 			next_item INTEGER NOT NULL DEFAULT 0
 		)`,
+		`CREATE TABLE IF NOT EXISTS lan_import_receipts (
+			id TEXT PRIMARY KEY, digest TEXT NOT NULL, accepted_at INTEGER NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_lan_import_receipts_accepted_at ON lan_import_receipts(accepted_at)`,
 	}
 	for _, statement := range statements {
 		if _, err := db.Exec(statement); err != nil {

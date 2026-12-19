@@ -37,6 +37,7 @@
   <link rel="stylesheet" href="/task-details.css">
   <link rel="stylesheet" href="/layout-density.css">
   <script src="/settings.js" defer></script>
+  <script src="/lan-transfer.js" defer></script>
   <script src="/workspace-notice.js" defer></script>
   <script src="/settings-search.js" defer></script>
   <script src="/workspace.js" defer></script>
@@ -245,6 +246,45 @@
             <div class="settings-section-heading">
               <h3 id="settings-general-title">下载与网络</h3>
             </div>
+            <fieldset class="settings-group" id="lan-transfer" data-settings-independent>
+              <legend>局域网任务分配</legend>
+              <p class="hint">两台设备互填配对码。发送设备转发新任务，接收设备入队后返回回执。</p>
+              <div class="form-grid">
+                <div class="field settings-row">
+                  <label for="lan-mode">任务处理方式</label>
+                  <select class="kd-select" id="lan-mode" disabled>
+                    <option value="local">在本机下载</option>
+                    <option value="send">转发给配对设备</option>
+                    <option value="receive">接收配对设备的任务</option>
+                  </select>
+                </div>
+                <div class="field settings-row">
+                  <label for="lan-device-id">本机配对码</label>
+                  <input class="kd-input" id="lan-device-id" type="text" readonly spellcheck="false">
+                </div>
+                <div class="field settings-row" id="lan-peer-field" hidden>
+                  <label for="lan-peer-id">对方配对码</label>
+                  <input class="kd-input" id="lan-peer-id" type="text" maxlength="64" autocomplete="off" spellcheck="false">
+                </div>
+                <div class="field settings-row" id="lan-address-field" hidden>
+                  <label for="lan-address">接收设备 IPv4 地址</label>
+                  <input class="kd-input" id="lan-address" type="text" maxlength="15" autocomplete="off" spellcheck="false">
+                  <p class="hint">留空自动发现。只向配对码匹配的设备发送任务。</p>
+                </div>
+              </div>
+              <p class="hint" id="lan-send-hint" hidden>HTTP(S) 任务及其请求头会发送给配对设备。文件存到接收设备，离线任务保留七天。</p>
+              <p class="hint" id="lan-receive-hint" hidden>只配对你信任的设备。对方可在本机提交下载任务。</p>
+              <div class="update-card-actions">
+                <button class="kd-button" id="lan-save" type="button" disabled>保存局域网设置</button>
+                <button class="kd-button" id="lan-discover" type="button" hidden>发现接收设备</button>
+              </div>
+              <p class="hint" id="lan-feedback" role="status"></p>
+              <p class="hint" id="lan-state"></p>
+              <section id="lan-receipts" aria-labelledby="lan-receipts-title" hidden>
+                <h4 id="lan-receipts-title">转发任务与回执</h4>
+                <ul id="lan-jobs"></ul>
+              </section>
+            </fieldset>
             <fieldset class="settings-group">
               <legend>新任务默认值</legend>
               <p class="hint">仅用于新任务，已有任务保持不变。</p>

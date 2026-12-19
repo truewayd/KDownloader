@@ -60,6 +60,43 @@ func awaitBrowserImport(t *testing.T, condition func() bool) {
 	t.Fatal("browser import did not settle")
 }
 
+func TestLANReceiptSurvivesInboxRetirementAndRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "records.db")
+	store, err := openRecordStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const id = "paired-sender:assignment"
+	payload := []byte(`{"items":[{"link":"https://example.test/file"}],"paused":true,"remote":true}`)
+	if err := store.enqueueBrowserImportWithReceipt(payload, id); err != nil {
+		t.Fatal(err)
+	}
+	entry, err := store.nextBrowserImport()
+	if err != nil || entry == nil {
+		t.Fatalf("committed inbox=%+v err=%v", entry, err)
+	}
+	if err := store.advanceBrowserImport(entry.id, 1, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = openRecordStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.enqueueBrowserImportWithReceipt(payload, id); err != nil {
+		t.Fatal(err)
+	}
+	if entry, err := store.nextBrowserImport(); err != nil || entry != nil {
+		t.Fatalf("replayed assignment reappeared: inbox=%+v err=%v", entry, err)
+	}
+	if err := store.enqueueBrowserImportWithReceipt([]byte("changed"), id); !errors.Is(err, ErrLANImportConflict) {
+		t.Fatalf("conflicting replay error=%v", err)
+	}
+}
+
 func TestBrowserImportDurableAcknowledgementAndRestart(t *testing.T) {
 	root := t.TempDir()
 	open := func() *Manager {

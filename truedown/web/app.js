@@ -710,11 +710,14 @@ async function submitTask(event) {
     const created = outcomes.filter((outcome) => outcome.status === "fulfilled").map((outcome) => outcome.value);
     const failed = outcomes.filter((outcome) => outcome.status === "rejected");
     const duplicateCount = created.filter((text) => text.includes("DUPLICATE")).length;
+    const forwardedCount = created.filter((text) => text.startsWith("OK FORWARD ")).length;
     if (!isNativeTaskWindow()) await loadTasks({ force: true });
     if (failed.length) {
       els.mLink.value = failed.map((outcome) => outcome.item).join("\n");
       showModalMsg(
-        `已创建 ${created.length} 项，失败 ${failed.length} 项：${failed[0].reason?.message || "请求失败"}`,
+        forwardedCount
+          ? `已登记 ${forwardedCount} 项转发，失败 ${failed.length} 项：${failed[0].reason?.message || "请求失败"}`
+          : `已创建 ${created.length} 项，失败 ${failed.length} 项：${failed[0].reason?.message || "请求失败"}`,
         true,
       );
       return;
@@ -722,7 +725,9 @@ async function submitTask(event) {
     const summary = duplicateCount
       ? `已接收 ${created.length} 项，其中 ${duplicateCount} 项复用原记录并检查更新`
       : `已创建 ${created.length} 个任务`;
-    const message = links.length === 1
+    const message = forwardedCount
+      ? TrueDownI18n.format("已登记 {0} 项局域网转发，可在设置中查看回执", forwardedCount)
+      : links.length === 1
       ? formatStartOutcome(created[0], duplicateCount > 0)
       : summary;
     els.mLink.value = "";

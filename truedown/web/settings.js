@@ -94,6 +94,7 @@ function renderSettingsCategory(page, settings = downloadSettings, rules = downl
 async function loadSettingsPage() {
   const page = currentSettingsPage;
   const epoch = routeEpoch;
+  if (page === "general") scheduleLANRefresh(true);
   const content = document.querySelector(".settings-content");
   if (content.dataset.category !== page) {
     content.dataset.category = page;

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 	"truedown/internal/downloader"
+	"truedown/internal/lantransfer"
 	"truedown/internal/systemupdate"
 )
 
@@ -135,7 +136,12 @@ type engineSelectionReq struct {
 }
 
 func Register(mux *http.ServeMux, dm *downloader.Manager, auth TokenAuth, updateServices ...UpdateService) {
-	registerKDownloader(mux, dm)
+	RegisterWithLAN(mux, dm, auth, nil, updateServices...)
+}
+
+func RegisterWithLAN(mux *http.ServeMux, dm *downloader.Manager, auth TokenAuth, relay *lantransfer.Service, updateServices ...UpdateService) {
+	registerKDownloader(mux, dm, relay)
+	registerLANTransfer(mux, dm, relay)
 	registerTaskDefaults(mux, dm)
 	registerTaskDetails(mux, dm)
 	registerFileGroups(mux, dm)
@@ -183,7 +189,12 @@ func Register(mux *http.ServeMux, dm *downloader.Manager, auth TokenAuth, update
 				items[index].Media = &downloader.MediaOptions{Protocol: "hls"}
 			}
 		}
-		if err := dm.AcceptBrowserImport(r.Context(), items, req.Options.SilentAdd && !req.Options.SilentStart); err != nil {
+		paused := req.Options.SilentAdd && !req.Options.SilentStart
+		if forwarded, id, err := relay.Offer(items, paused, func() error { return dm.ValidateLANImport(items, paused) }); forwarded {
+			writeLANOffer(w, id, err, "OK")
+			return
+		}
+		if err := dm.AcceptBrowserImport(r.Context(), items, paused); err != nil {
 			status := http.StatusInternalServerError
 			if downloader.IsValidationError(err) {
 				status = http.StatusBadRequest
@@ -571,6 +582,17 @@ func Register(mux *http.ServeMux, dm *downloader.Manager, auth TokenAuth, update
 				moduleOptions[downloader.DropboxModuleID] = legacy
 			}
 		}
+		remoteOpts := opts
+		remoteOpts.ProxyMode = ""
+		remoteOpts.Media = nil
+		items := []downloader.BrowserImportItem{{
+			Link: req.DownloadSource.Link, Name: req.Name, Headers: req.DownloadSource.Headers,
+			DownloadPage: req.DownloadSource.DownloadPage, Media: opts.Media, Options: &remoteOpts, Modules: moduleOptions,
+		}}
+		if forwarded, id, err := relay.Offer(items, paused, func() error { return dm.ValidateLANImport(items, paused) }); forwarded {
+			writeLANOffer(w, id, err, "OK FORWARD "+id)
+			return
+		}
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(6 * time.Minute))
 		resolved, handled, resolveErr := dm.AddWithModules(
 			r.Context(), req.DownloadSource.Link, req.Name, req.Folder,
@@ -623,6 +645,10 @@ func Register(mux *http.ServeMux, dm *downloader.Manager, auth TokenAuth, update
 			return
 		}
 		var req bitTorrentStartReq
+		if relay.Mode() == lantransfer.ModeSend {
+			http.Error(w, "LAN forwarding currently supports HTTP(S) downloads only", http.StatusConflict)
+			return
+		}
 		if !decodeJSONRequest(w, r, maxTorrentStartRequestBytes, &req) {
 			return
 		}

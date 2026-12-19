@@ -22,6 +22,7 @@ import (
 	"truedown/internal/api"
 	"truedown/internal/applog"
 	"truedown/internal/downloader"
+	"truedown/internal/lantransfer"
 	"truedown/internal/profile"
 	"truedown/internal/protocol"
 	"truedown/internal/safefile"
@@ -137,6 +138,10 @@ func Run(ctx context.Context, options Options) (resultErr error) {
 		nativeExecutable = os.Getenv("TRUEDOWN_DESKTOP_EXECUTABLE")
 	}
 	host := &managerHost{}
+	relay, err := lantransfer.Open(location.Paths.Config, location.Paths.State, host)
+	if err != nil {
+		return fmt.Errorf("initialize LAN transfer: %w", err)
+	}
 	updateContext, cancelUpdates := context.WithCancel(ctx)
 	defer cancelUpdates()
 	updates, err := systemupdate.New(systemupdate.Options{
@@ -216,7 +221,7 @@ func Run(ctx context.Context, options Options) (resultErr error) {
 	controller.updateContext = updateContext
 	routes := func(manager *downloader.Manager) http.Handler {
 		mux := http.NewServeMux()
-		api.Register(mux, manager, auth, controller)
+		api.RegisterWithLAN(mux, manager, auth, relay, controller)
 		api.RegisterInfo(mux, identity)
 		api.RegisterStorage(mux, location)
 		api.RegisterDiagnostics(mux, applicationLog)
@@ -232,10 +237,12 @@ func Run(ctx context.Context, options Options) (resultErr error) {
 	activeSpec := updates.ActiveEngine()
 	dm, err := buildManager(activeSpec)
 	if err != nil {
+		relay.Close()
 		return err
 	}
 	host.configure(dm, activeSpec, buildManager, routes)
 	defer host.stop()
+	defer relay.Close()
 	defer func() { cancelUpdates(); controller.waitUpdates() }()
 	startErr := dm.Start()
 	if startErr != nil && activeSpec.Kind == systemupdate.EngineNext && downloader.IsEngineStartError(startErr) {

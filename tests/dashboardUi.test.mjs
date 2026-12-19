@@ -189,7 +189,7 @@ test("settings navigation stays immediate and a late category read never overwri
     settingsLoads: new Map(), settingsReady: new Set(), settingsRendered: new Set(), settingsMessages: new Map(),
     cancelReadRetry() {}, scheduleReadRetry() {},
     EDITABLE_SETTINGS_PAGES: new Set(["general", "engine"]),
-    scheduleSystemUpdateRefresh() {}, loadSystemUpdateState() {},
+    scheduleSystemUpdateRefresh() {}, scheduleLANRefresh() {}, loadSystemUpdateState() {},
     trackerResearchSettings: {}, renderBitTorrentIdentity() {},
     document: { querySelectorAll: () => [], querySelector: selector => selector === ".settings-content" ? content : null, getElementById: () => control() },
     settingsPanels: (page) => [panels[page]],
