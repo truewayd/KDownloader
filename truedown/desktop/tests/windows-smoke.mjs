@@ -420,6 +420,11 @@ try {
   assert.equal(new URL(main.url()).hash, "");
   await settings.locator('[data-settings-link="general"]').click();
   await waitForNativeCondition(settings, () => !document.querySelector('[data-settings-page="general"]').inert);
+  const lan = await api(settings, "GET", "/settings/lan-transfer");
+  assert.equal(lan.mode, "local");
+  assert.match(lan.deviceId, /^[a-f0-9]{64}$/);
+  assert.equal((await api(settings, "POST", "/settings/lan-transfer", { mode: "local" })).deviceId, lan.deviceId);
+  await assert.rejects(api(main, "GET", "/settings/lan-transfer"), /unavailable in this window/);
   await settings.locator("#cfg-conns").fill("8");
   // Hidden WebView2 does not always commit a text edit on blur.
   await settings.locator("#cfg-conns").dispatchEvent("change");

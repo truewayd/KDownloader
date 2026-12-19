@@ -165,6 +165,7 @@ pub fn allowed(window: &str, method: &str, path: &str) -> bool {
                 "/settings/runtime",
                 "/settings/download-rules",
                 "/settings/collection-layout",
+                "/settings/lan-transfer",
                 "/settings/task-defaults",
                 "/settings/file-groups",
                 "/settings/tracker-research",
@@ -180,6 +181,9 @@ pub fn allowed(window: &str, method: &str, path: &str) -> bool {
                 "/settings/runtime",
                 "/settings/download-rules",
                 "/settings/collection-layout",
+                "/settings/lan-transfer",
+                "/settings/lan-transfer/discover",
+                "/settings/lan-transfer/cancel",
                 "/settings/task-defaults",
                 "/settings/file-groups",
                 "/settings/tracker-research",
@@ -770,6 +774,29 @@ mod tests {
             assert!(!allowed(role, "GET", path));
             assert!(!allowed(role, "POST", path));
         }
+    }
+
+    #[test]
+    fn lan_transfer_management_is_settings_only() {
+        for (method, path) in [
+            ("GET", "/settings/lan-transfer"),
+            ("POST", "/settings/lan-transfer"),
+            ("POST", "/settings/lan-transfer/discover"),
+            ("POST", "/settings/lan-transfer/cancel"),
+        ] {
+            assert!(crate::bridge::Request::new(method, path).validate().is_ok());
+            assert!(allowed("settings", method, path));
+            for role in ["main", "new-task", "task-details", "task-preview"] {
+                assert!(!allowed(role, method, path));
+            }
+        }
+        assert!(!allowed(
+            "settings",
+            "GET",
+            "/settings/lan-transfer/discover"
+        ));
+        assert!(!allowed("settings", "GET", "/settings/lan-transfer/cancel"));
+        assert!(!allowed("settings", "POST", "/lan/v1/imports"));
     }
 
     #[test]
