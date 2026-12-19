@@ -19,6 +19,7 @@
     if (!context) return;
     current = null;
     context.trigger?.setAttribute("aria-expanded", "false");
+    if (context.observerFrame) cancelAnimationFrame(context.observerFrame);
     context.observer?.disconnect();
     if (context.native) invokeNative("context_menu_cancel", { requestId: context.requestId }).catch(() => {});
     context.menu.remove();
@@ -176,8 +177,13 @@
     menu.style.left = `${Math.max(4, Math.min(left, innerWidth - menu.offsetWidth - 4))}px`;
     menu.style.top = `${Math.max(4, Math.min(top, innerHeight - menu.offsetHeight - 4))}px`;
     current = context;
+    context.observerFrame = 0;
     context.observer = new MutationObserver(() => {
-      if (!available(target) || !available(menu)) close(false);
+      if (context.observerFrame) return;
+      context.observerFrame = requestAnimationFrame(() => {
+        context.observerFrame = 0;
+        if (current === context && (!available(target) || !available(menu))) close(false);
+      });
     });
     context.observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["inert", "hidden", "open", "data-condensed-actions"] });
     menu.querySelector("button:enabled").focus({ preventScroll: true });

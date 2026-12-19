@@ -98,9 +98,14 @@
   }
 }
 
+:root { scrollbar-color: var(--kd-border-strong) transparent; scrollbar-width: thin; }
 body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif; font-size: var(--kd-font-body); }
 .kd-button, .kd-icon-button, .kd-input, .kd-select, textarea { border-radius: var(--kd-control-radius); }
 .kd-input[type="search"] { border-radius: var(--kd-pill-radius); }
+.kd-button.secondary[aria-pressed="true"],
+.kd-icon-button[aria-pressed="true"] { background: var(--kd-accent-soft); color: var(--kd-icon); }
+.kd-button.secondary[aria-pressed="true"]:hover:not(:disabled),
+.kd-icon-button[aria-pressed="true"]:hover:not(:disabled) { background: color-mix(in srgb, var(--kd-accent) 26%, transparent); }
 /* Keep native checkbox semantics with one fine outline and a light check. */
 input[type="checkbox"]:not(.kd-switch) {
   appearance: none; position: relative; display: inline-block; flex: 0 0 auto;
@@ -129,7 +134,7 @@ input[type="checkbox"]:not(.kd-switch):focus-visible { outline: 2px solid var(--
   input[type="checkbox"]:not(.kd-switch)::after { display: none; }
 }
 :is(button, .kd-button, .kd-icon-button, select, summary, [role="button"], [role="switch"], input[type="checkbox"], input[type="radio"], a[href]) { cursor: pointer; }
-:is(button, input, select, [role="button"], [role="switch"]):is(:disabled, [aria-disabled="true"]) { cursor: not-allowed; }
+:is(button, input, select, [role="button"], [role="switch"]):not([role^="menuitem"]):is(:disabled, [aria-disabled="true"]) { cursor: not-allowed; }
 .kd-select { cursor: pointer; }
 .kd-select[aria-expanded="true"] { border-color: var(--kd-border-strong); }
 .kd-select-list {
@@ -184,6 +189,7 @@ input[type="checkbox"]:not(.kd-switch):focus-visible { outline: 2px solid var(--
   border-color: var(--kd-border);
   box-shadow: var(--kd-shadow);
   font-size: var(--kd-font-body);
+  -webkit-user-select: text;
   user-select: text;
 }
 @media (forced-colors: active) {
@@ -196,7 +202,7 @@ input[type="checkbox"]:not(.kd-switch):focus-visible { outline: 2px solid var(--
 .kd-page-placeholder > span:first-child { width: 40%; height: 20px; }
 .kd-page-placeholder > span:last-child { width: 72%; }
 .kd-page-placeholder[data-variant="list"] { max-width: none; gap: 12px; padding: 16px; }
-.kd-page-placeholder[data-variant="list"] > span { width: 100%; height: 64px; border-radius: var(--kd-item-radius); }
+.kd-page-placeholder[data-variant="list"] > span { width: 100%; height: var(--task-row-height, 64px); border-radius: var(--kd-item-radius); }
 #tasks-wrap[data-loading="true"] > .tasks-container,
 .task-detail-scroll[data-loading="true"] > :not(.kd-page-placeholder),
 #download-form .modal-body[data-loading="true"] > :not(.kd-page-placeholder) { display: none; }
@@ -213,8 +219,12 @@ input[type="checkbox"]:not(.kd-switch):focus-visible { outline: 2px solid var(--
 }
 @media (forced-colors: active) { .kd-page-placeholder > span { background: GrayText; } }
 /* Editable fields and keyboard focus retain boundaries; ordinary surfaces do not. */
+@media (prefers-contrast: more) {
+  .kd-button, .kd-icon-button, .kd-input, .kd-select, textarea, .kd-panel { outline: 1px solid var(--kd-border-strong); outline-offset: -1px; }
+}
 @media (forced-colors: active) {
   .kd-button, .kd-icon-button { border: 1px solid ButtonText; }
+  .kd-button.secondary[aria-pressed="true"], .kd-icon-button[aria-pressed="true"] { border-color: Highlight; background: Highlight; color: HighlightText; }
   .kd-panel { outline: 1px solid CanvasText; }
 }
 @media (prefers-color-scheme: light) {

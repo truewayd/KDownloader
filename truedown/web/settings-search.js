@@ -55,7 +55,14 @@
     if (!active) { status.textContent = ""; return; }
     const matches = entries.filter(entry => words.every(word => entry.text.includes(word)));
     status.textContent = matches.length ? `找到 ${matches.length} 项设置` : "没有匹配的设置";
-    if (!matches.length) { const empty = document.createElement("p"); empty.className = "hint"; empty.textContent = "没有匹配的设置"; results.append(empty); }
+    if (!matches.length) {
+      const empty = document.createElement("p");
+      empty.className = "hint";
+      empty.textContent = "没有匹配的设置";
+      results.replaceChildren(empty);
+      return;
+    }
+    const fragment = document.createDocumentFragment();
     for (const entry of matches) {
       const button = document.createElement("button");
       button.type = "button";
@@ -89,8 +96,9 @@
         }
         highlightTimer = setTimeout(clearHighlight, 3500);
       });
-      results.append(button);
+      fragment.append(button);
     }
+    results.replaceChildren(fragment);
   }
   input.addEventListener("input", search);
   input.addEventListener("keydown", event => {

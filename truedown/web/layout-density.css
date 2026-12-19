@@ -12,6 +12,11 @@
 }
 
 [data-layout-density="compact"] .sidebar { gap: 12px; padding-block: 8px; }
+@media (min-width: 721px) {
+  [data-layout-density="compact"][data-native-frame="custom"][data-native-window="main"] .sidebar {
+    padding-block-start: calc(8px + var(--task-toolbar-block-inset));
+  }
+}
 [data-layout-density="compact"]:not(.sidebar-collapsed) .sidebar { --sidebar-inset: 10px; }
 [data-layout-density="compact"]:not(.sidebar-collapsed) .notice-copy {
   display: flex;
@@ -34,9 +39,17 @@
   min-height: var(--density-control-height);
   padding-block: 4px;
 }
+[data-layout-density="compact"] .kd-icon-button:not(.sidebar-toggle, .search-clear, #settings-search-clear, .workspace-notice-command, .player-play, #open-downloads-btn) {
+  min-height: var(--density-control-height);
+  height: var(--density-control-height);
+  width: var(--density-control-height);
+}
 [data-layout-density="compact"] :is(input.kd-input, .kd-select, .task-toolbar .kd-button, .task-toolbar #open-downloads-btn) {
   min-height: var(--density-control-height);
   height: var(--density-control-height);
+}
+[data-layout-density="compact"] .task-toolbar #open-downloads-btn {
+  width: var(--density-control-height);
 }
 [data-layout-density="compact"] .kd-select { background-position-y: center; }
 [data-layout-density="compact"] :is(.search-field .search-clear, #settings-search-clear) {
@@ -44,8 +57,6 @@
   transform: translateY(-50%);
 }
 [data-layout-density="compact"] .task-toolbar { row-gap: 4px; }
-[data-layout-density="compact"] .task-controls { padding-block: var(--density-gap); }
-[data-layout-density="compact"] .metric-strip { padding-block-start: var(--density-gap); gap: var(--density-section-gap); }
 [data-layout-density="compact"] .tasks-table .task-rows td { padding-block: 4px; }
 [data-layout-density="compact"] .task-file-cell { gap: var(--density-gap); }
 
@@ -64,7 +75,6 @@
 [data-layout-density="compact"] .settings-group legend:not(.visually-hidden),
 [data-layout-density="compact"] .settings-group > .hint { margin-bottom: 8px; }
 [data-layout-density="compact"] .settings-content .setting-toggle { padding-block: 4px; }
-[data-layout-density="compact"] .settings-content .extension-grid label { min-height: 30px; padding-block: 5px; }
 [data-layout-density="compact"] .application-log-toolbar { flex-wrap: wrap; gap: var(--density-gap); }
 [data-layout-density="compact"] .application-log-toolbar > .hint { min-width: 0; }
 [data-layout-density="compact"] .application-log-actions { flex: 0 1 auto; min-width: 0; justify-content: flex-start; }

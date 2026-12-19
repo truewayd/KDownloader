@@ -107,9 +107,10 @@ function taskRemaining(task) {
   const seconds = Math.ceil((task.totalLength - task.completedLength) / task.downloadSpeed);
   return seconds < 60 ? `${seconds} \u79d2` : seconds < 3600 ? `${Math.ceil(seconds / 60)} \u5206\u949f` : `${(seconds / 3600).toFixed(1)} \u5c0f\u65f6`;
 }
+const taskDateFormatter = new Intl.DateTimeFormat("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
 function taskDate(value) {
   const date = new Date(value);
-  return Number.isFinite(date.getTime()) ? date.toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : "\u2014";
+  return Number.isFinite(date.getTime()) ? taskDateFormatter.format(date) : "\u2014";
 }
 
 function initTaskDetails() {

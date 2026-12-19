@@ -43,10 +43,10 @@ window.TrueDownPreviewPlayer = (() => {
     const row = node("div", "player-actions"), transport = node("div", "player-transport"), options = node("div", "player-options");
     const button = (label, iconName, className = "") => {
       const element = node("button", `kd-icon-button ${className}`); element.type = "button";
-      element.setAttribute("aria-label", label); element.title = label; element.append(icon(iconName)); return element;
+      element.setAttribute("aria-label", label); element.dataset.tooltip = label; element.append(icon(iconName)); return element;
     };
     const updateButton = (button, label, iconName) => {
-      button.setAttribute("aria-label", label); button.title = label;
+      button.setAttribute("aria-label", label); button.dataset.tooltip = label;
       button.querySelector("use").setAttribute("href", `/icons.svg#icon-${iconName}`);
     };
     const back = button("后退 10 秒", "reset", "player-skip"), forward = button("前进 10 秒", "retry", "player-skip");
@@ -56,7 +56,7 @@ window.TrueDownPreviewPlayer = (() => {
     const mute = button("静音", "volume"), volume = node("input", "player-range player-volume");
     volume.type = "range"; volume.min = "0"; volume.max = "1"; volume.step = "0.05"; volume.value = "1"; volume.setAttribute("aria-label", "音量");
     const volumeGroup = node("div", "player-volume-group"); volumeGroup.append(mute, volume);
-    const rate = node("button", "kd-button secondary player-rate", "1×"); rate.type = "button"; rate.setAttribute("aria-label", "播放速度：1 倍"); rate.title = "切换播放速度";
+    const rate = node("button", "kd-button secondary player-rate", "1×"); rate.type = "button"; rate.setAttribute("aria-label", "播放速度：1 倍"); rate.dataset.tooltip = "切换播放速度";
     const fullscreen = button("全屏", "fullscreen"); fullscreen.hidden = !isVideo || !document.fullscreenEnabled;
     options.append(volumeGroup, rate, fullscreen); row.append(transport, options);
     const state = node("span", "player-state", "正在加载媒体…"); state.setAttribute("role", "status");

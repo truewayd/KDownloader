@@ -172,7 +172,15 @@ function initNavigationIndicator() {
     initialized = true;
   };
   const schedule = () => { if (!frame) frame = requestAnimationFrame(update); };
-  const mutations = new MutationObserver(schedule);
+  const mutations = new MutationObserver(records => {
+    for (const record of records) {
+      if (record.type === "attributes") { schedule(); return; }
+      if (record.type === "childList" && !record.target.classList?.contains("nav-count")) {
+        schedule();
+        return;
+      }
+    }
+  });
   mutations.observe(nav, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-current", "open", "hidden"] });
   const resize = new ResizeObserver(entries => {
     // Keep the indicator attached to its row while a disclosure moves it.

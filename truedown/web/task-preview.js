@@ -160,7 +160,9 @@
           stage.append(player.element); info.textContent = `${metadata.name} · ${(metadata.size / 1024 / 1024).toFixed(2)} MiB`;
           message(""); return;
         }
-        const bytes = Uint8Array.from(atob(chunk.data), char => char.charCodeAt(0));
+        const binary = atob(chunk.data);
+        const bytes = new Uint8Array(binary.length);
+        for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
         if (bytes.length !== Math.min(512 * 1024, chunk.size - offset)) throw new Error("文件预览不完整");
         chunks.push(bytes); offset += bytes.length;
         message(`正在读取文件… ${chunk.size ? Math.round(offset / chunk.size * 100) : 100}%`);

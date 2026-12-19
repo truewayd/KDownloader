@@ -4,7 +4,18 @@ const taskNameSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme
 let taskNameContext;
 // ResizeObserver delivers the viewport's changed widths together after layout.
 const taskNameObserver = new ResizeObserver(entries => {
-  for (const { target, contentRect } of entries) target.fit(contentRect.width);
+  let sharedFont = null;
+  for (const { target, contentRect } of entries) {
+    if (!contentRect.width) continue;
+    if (!sharedFont) {
+      const style = getComputedStyle(target);
+      sharedFont = {
+        font: `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`,
+        letterSpacing: style.letterSpacing === "normal" ? "0px" : style.letterSpacing,
+      };
+    }
+    target.fit(contentRect.width, sharedFont);
+  }
 });
 
 // Keep the original light-DOM name intact for tooltips, accessibility and row
@@ -19,19 +30,36 @@ customElements.define("td-file-name", class extends HTMLElement {
     taskNameObserver.unobserve(this);
   }
 
-  fit(width) {
+  fit(width, sharedFont = null) {
     if (!width) return;
     const name = this.textContent;
-    const style = getComputedStyle(this);
+    let font;
+    let letterSpacing;
+    if (sharedFont) {
+      font = sharedFont.font;
+      letterSpacing = sharedFont.letterSpacing;
+    } else {
+      const style = getComputedStyle(this);
+      font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      letterSpacing = style.letterSpacing === "normal" ? "0px" : style.letterSpacing;
+    }
+    const bucketWidth = Math.floor(width);
+    const fitKey = `${name}\0${bucketWidth}\0${font}\0${letterSpacing}`;
+    if (this._fitKey === fitKey) return;
+    this._fitKey = fitKey;
     const context = taskNameContext ||= document.createElement("canvas").getContext("2d");
     // Computed font shorthand can be empty when the table uses tabular numbers.
     // Canvas would silently keep its default 10px font and undermeasure the name.
-    context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-    context.letterSpacing = style.letterSpacing === "normal" ? "0px" : style.letterSpacing;
+    if (context.font !== font) context.font = font;
+    if (context.letterSpacing !== letterSpacing) context.letterSpacing = letterSpacing;
     const fits = text => Math.ceil(context.measureText(text).width) <= width;
     let result = name;
     if (!fits(name)) {
-      const chars = Array.from(taskNameSegmenter.segment(name), part => part.segment);
+      if (this._segName !== name) {
+        this._segName = name;
+        this._segChars = Array.from(taskNameSegmenter.segment(name), part => part.segment);
+      }
+      const chars = this._segChars;
       const dot = chars.lastIndexOf(".");
       const hasExtension = dot > 0 && dot < chars.length - 1;
       const stem = hasExtension ? chars.slice(0, dot) : chars;
@@ -253,10 +281,11 @@ function updateTaskSpacers(table) {
 function updateTaskPlaceholders(table) {
   const row = table.querySelector(".task-rows tr");
   if (!row) return;
-  // Progress and speed do not change fixed-row geometry. Resize/theme observers
-  // invalidate this key explicitly, before any layout reads on the hot path.
-  const layout = row.taskShape;
-  if (layout && table.taskPlaceholderLayout === layout) return;
+  // Progress, speed, and task-specific text do not change fixed-row geometry.
+  // Resize/theme/language/density/column observers invalidate this key explicitly
+  // before any layout reads on the hot path.
+  const layout = `${taskRowHeight}|${taskColumnOrder.join(",")}|${table.dataset.hiddenColumns || ""}|${els.tasksWrap.hasAttribute("data-condensed-actions")}`;
+  if (table.taskPlaceholderLayout === layout) return;
   const bounds = row.getBoundingClientRect();
   if (!bounds.width) return;
   const selectOffset = row.cells[0].getBoundingClientRect().left - bounds.left;
@@ -316,6 +345,34 @@ function reconcileTaskRows(body, tasks, epoch = "", groupsRevision = 0) {
   const rows = new Map(Array.from(body.children, (row) => [Number(row.dataset.taskId), row]));
   const keep = new Set(tasks.map((task) => task.id));
   for (const [id, row] of rows) if (!keep.has(id)) row.remove();
+
+  // Batch-parse all newly created or structurally changed rows in a single template pass.
+  const parsedRows = new Map();
+  const pendingHtml = [];
+  const pendingMeta = [];
+  for (let i = 0; i < tasks.length; i++) {
+    const task = tasks[i];
+    const row = rows.get(task.id);
+    if (row && Number.isSafeInteger(task.revision) && row.taskEpoch === epoch && row.taskRevision === task.revision
+      && row.groupsRevision === groupsRevision && row.media === task.media && row.requiresMediaEngine === task.requiresMediaEngine) {
+      continue;
+    }
+    const category = taskCategoryMeta(task.category);
+    const shape = JSON.stringify([task.status, task.outputName, task.name, task.folder, task.link, task.error, task.category, category.label, category.icon, task.updateDownload]);
+    if (!row || row.taskShape !== shape) {
+      pendingHtml.push(taskRow(task));
+      pendingMeta.push({ index: i, shape });
+    }
+  }
+  if (pendingHtml.length > 0) {
+    const template = document.createElement("template");
+    template.innerHTML = `<table><tbody>${pendingHtml.join("")}</tbody></table>`;
+    const freshRows = template.content.querySelector("tbody").children;
+    for (let i = 0; i < pendingMeta.length; i++) {
+      parsedRows.set(pendingMeta[i].index, { next: freshRows[i], shape: pendingMeta[i].shape });
+    }
+  }
+
   tasks.forEach((task, index) => {
     let row = rows.get(task.id);
     if (row && Number.isSafeInteger(task.revision) && row.taskEpoch === epoch && row.taskRevision === task.revision
@@ -323,12 +380,9 @@ function reconcileTaskRows(body, tasks, epoch = "", groupsRevision = 0) {
       if (body.children[index] !== row) body.insertBefore(row, body.children[index] || null);
       return;
     }
-    const category = taskCategoryMeta(task.category);
-    const shape = JSON.stringify([task.status, task.outputName, task.name, task.folder, task.link, task.error, task.category, category.label, category.icon, task.updateDownload]);
-    if (!row || row.taskShape !== shape) {
-      const template = document.createElement("template");
-      template.innerHTML = `<table><tbody>${taskRow(task)}</tbody></table>`;
-      const next = template.content.querySelector("tr");
+    const parsed = parsedRows.get(index);
+    if (parsed) {
+      const { next, shape } = parsed;
       if (!row) row = next;
       else Array.from(next.children).forEach((cell, i) => {
         if (row.children[i].innerHTML !== cell.innerHTML) row.children[i].replaceWith(cell);
@@ -342,25 +396,31 @@ function reconcileTaskRows(body, tasks, epoch = "", groupsRevision = 0) {
       values: [".task-size", ".task-speed", ".task-remaining", ".task-created"].map(selector => row.querySelector(selector)),
     };
     if (body.children[index] !== row) body.insertBefore(row, body.children[index] || null);
-    nodes.checkbox.checked = selectedTaskIDs.has(task.id);
+    const isSelected = selectedTaskIDs.has(task.id);
+    if (nodes.checkbox.checked !== isSelected) nodes.checkbox.checked = isSelected;
     row.taskEpoch = epoch;
     row.taskRevision = task.revision;
     row.groupsRevision = groupsRevision;
     row.media = task.media;
     row.requiresMediaEngine = task.requiresMediaEngine;
-    row.dataset.updateDownload = String(task.updateDownload === true);
-    row.dataset.status = task.status;
+    const isUpdate = String(task.updateDownload === true);
+    if (row.dataset.updateDownload !== isUpdate) row.dataset.updateDownload = isUpdate;
+    if (row.dataset.status !== task.status) row.dataset.status = task.status;
     const progress = taskProgressLabel(task);
     const label = nodes.label;
     if (label.textContent !== progress) {
       label.textContent = progress;
     }
-    label.dataset.tooltip = task.error ? formatTaskError(task) : task.progress || progress;
-    if (task.error) label.dataset.tooltipKind = "card";
-    else delete label.dataset.tooltipKind;
+    const tooltip = task.error ? formatTaskError(task) : task.progress || progress;
+    if (label.dataset.tooltip !== tooltip) label.dataset.tooltip = tooltip;
+    if (task.error) {
+      if (label.dataset.tooltipKind !== "card") label.dataset.tooltipKind = "card";
+    } else if ("tooltipKind" in label.dataset) {
+      delete label.dataset.tooltipKind;
+    }
     renderTaskProgress(nodes.progress, task);
-    [taskBytes(task.totalLength || task.sizeHint), taskSpeed(task), taskRemaining(task), taskDate(task.createdAt)].forEach((value, index) => {
-      const node = nodes.values[index];
+    [taskBytes(task.totalLength || task.sizeHint), taskSpeed(task), taskRemaining(task), taskDate(task.createdAt)].forEach((value, idx) => {
+      const node = nodes.values[idx];
       if (node.textContent !== value) node.textContent = value;
     });
   });

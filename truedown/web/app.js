@@ -891,9 +891,9 @@ async function runTaskAction(action, id, successMessage) {
 function setTaskActionBusy(id, busy) {
   if (busy) activeTaskActions.add(id);
   else activeTaskActions.delete(id);
-  [...els.tasksContainer.querySelectorAll("button[data-id]"), ...(els.taskDetailActions?.querySelectorAll("button[data-id]") || [])].forEach((control) => {
-    if (Number(control.dataset.id) === id) KDComponents.setBusyState(control, busy);
-  });
+  const selector = `button[data-id="${id}"]`;
+  els.tasksContainer.querySelectorAll(selector).forEach((control) => KDComponents.setBusyState(control, busy));
+  els.taskDetailActions?.querySelectorAll(selector).forEach((control) => KDComponents.setBusyState(control, busy));
 }
 
 async function onTaskSelection(event) {

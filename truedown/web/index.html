@@ -110,7 +110,7 @@
               <span class="visually-hidden">搜索文件名或链接</span>
               <svg class="icon search-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#icon-search"></use></svg>
               <input class="kd-input" id="task-search" type="search" aria-label="搜索文件名或链接" placeholder="搜索文件名或链接" autocomplete="off">
-              <button class="kd-icon-button search-clear" id="task-search-clear" type="button" aria-label="清空搜索" hidden><svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#icon-close"></use></svg></button>
+              <button class="kd-icon-button search-clear" id="task-search-clear" type="button" aria-label="清空搜索" data-tooltip="清空搜索" hidden><svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#icon-close"></use></svg></button>
             </div>
             <label class="filter-control" for="task-filter">
               <span>状态</span>
@@ -127,8 +127,8 @@
             <div class="task-queue-actions">
               <button class="kd-button secondary" id="pause-queue-btn" type="button" data-tooltip="暂停全部下载" aria-label="暂停全部下载" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#icon-pause"></use></svg><span>暂停</span></button>
               <button class="kd-button secondary" id="resume-queue-btn" type="button" data-tooltip="恢复全部下载" aria-label="恢复全部下载" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#icon-play"></use></svg><span>恢复</span></button>
-              <button class="kd-button secondary" id="retry-all-btn" type="button" data-tooltip="重试全部失败任务" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#icon-retry"></use></svg><span>重试</span></button>
-              <button class="kd-button secondary" id="clear-done-btn" type="button"><svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#icon-trash"></use></svg><span>清理已完成</span></button>
+              <button class="kd-button secondary" id="retry-all-btn" type="button" data-tooltip="重试全部失败任务" aria-label="重试全部失败任务" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#icon-retry"></use></svg><span>重试</span></button>
+              <button class="kd-button secondary" id="clear-done-btn" type="button" data-tooltip="清理已完成任务" aria-label="清理已完成任务"><svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#icon-trash"></use></svg><span>清理已完成</span></button>
             </div>
             <button class="kd-icon-button" id="open-downloads-btn" type="button" data-tooltip="打开下载目录" aria-label="打开下载目录"><svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#icon-folder-open"></use></svg></button>
         </div>
@@ -159,7 +159,7 @@
   <h1 class="visually-hidden" id="settings-title" tabindex="-1">设置</h1>
   <div class="settings-layout">
     <nav class="settings-nav" aria-label="设置分类">
-      <div class="settings-search-field"><svg class="icon search-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#icon-search"></use></svg><input class="kd-input" id="settings-search" type="search" placeholder="搜索设置" aria-label="搜索设置" maxlength="100" autocomplete="off"><button class="kd-icon-button" id="settings-search-clear" type="button" aria-label="清空搜索" hidden><svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#icon-close"></use></svg></button></div>
+      <div class="settings-search-field"><svg class="icon search-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#icon-search"></use></svg><input class="kd-input" id="settings-search" type="search" placeholder="搜索设置" aria-label="搜索设置" maxlength="100" autocomplete="off"><button class="kd-icon-button" id="settings-search-clear" type="button" aria-label="清空搜索" data-tooltip="清空搜索" hidden><svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#icon-close"></use></svg></button></div>
       <p class="visually-hidden" id="settings-search-status" role="status"></p>
       <div id="settings-search-results" aria-label="设置搜索结果" hidden></div>
       <div class="settings-navigation-links"><a class="settings-nav-link" href="#settings/general" data-settings-link="general" data-tooltip="下载与网络"><svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#icon-gauge"></use></svg><span>下载与网络</span></a>
@@ -418,7 +418,7 @@
                   <button class="kd-button secondary compact" id="select-stable-engine-btn" type="button">使用稳定内核</button>
                   <button class="kd-button secondary compact" id="select-next-engine-btn" type="button" disabled>使用 NEXT</button>
                   <button class="kd-button secondary compact" id="install-next-engine-btn" type="button">手动安装 NEXT</button>
-                  <button class="kd-button secondary compact" id="rollback-next-engine-btn" type="button" hidden><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#icon-undo"></use></svg><span>回退 NEXT</span></button>
+                  <button class="kd-button secondary compact" id="rollback-next-engine-btn" type="button" hidden><svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#icon-undo"></use></svg><span>回退 NEXT</span></button>
                 </div>
               </article>
             </div>
@@ -644,7 +644,7 @@
             <p class="kd-eyebrow" id="modal-eyebrow">New download</p>
             <h2 id="modal-title">新建下载任务</h2>
           </div>
-          <button class="kd-icon-button" id="modal-close-btn" type="button" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="/icons.svg#icon-close"></use></svg></button>
+          <button class="kd-icon-button" id="modal-close-btn" type="button" aria-label="关闭" data-tooltip="关闭"><svg class="icon" aria-hidden="true"><use href="/icons.svg#icon-close"></use></svg></button>
         </div>
 
         <div class="modal-body">
@@ -743,7 +743,7 @@
             <p class="kd-eyebrow" id="dialog-eyebrow">Confirm action</p>
             <h2 id="dialog-title">确认操作</h2>
           </div>
-          <button class="kd-icon-button" id="dialog-close-btn" type="button" aria-label="关闭对话框"><svg class="icon" aria-hidden="true"><use href="/icons.svg#icon-close"></use></svg></button>
+          <button class="kd-icon-button" id="dialog-close-btn" type="button" aria-label="关闭对话框" data-tooltip="关闭对话框"><svg class="icon" aria-hidden="true"><use href="/icons.svg#icon-close"></use></svg></button>
         </div>
         <div class="modal-body dialog-body">
           <p id="dialog-message"></p>

@@ -1,4 +1,6 @@
 let fileGroupsState = { revision: -1, groups: [] };
+let fileGroupsByID = new Map();
+let fileGroupsByIDSource = null;
 let fileGroupsDraft = null;
 let fileGroupsEditorRevision = -1;
 let fileGroupsReadVersion = 0;
@@ -39,7 +41,11 @@ const defaultGroupLabels = new Map(Object.entries({
 }));
 
 function taskCategoryMeta(id) {
-  const group = fileGroupsState.groups.find((value) => value.id === id);
+  if (fileGroupsByIDSource !== fileGroupsState.groups) {
+    fileGroupsByIDSource = fileGroupsState.groups;
+    fileGroupsByID = new Map(fileGroupsState.groups.map((value) => [value.id, value]));
+  }
+  const group = fileGroupsByID.get(id);
   return { label: group?.name || "\u5176\u4ed6", icon: group?.icon || "file", userNamed: Boolean(group && defaultGroupLabels.get(id) !== group.name) };
 }
 
@@ -246,7 +252,7 @@ function createSuffixEditor(extensions, identity, { labelID, fallback = false, r
   addSuffix.textContent = "+ 后缀";
   const template = document.createElement("div");
   template.className = "group-suffix-chip";
-  template.innerHTML = `<input class="kd-input" aria-label="文件后缀" placeholder=".ext" autocomplete="off" spellcheck="false"><button type="button" class="kd-icon-button" aria-label="删除后缀">${iconMarkup("close")}</button>`;
+  template.innerHTML = `<input class="kd-input" aria-label="文件后缀" placeholder=".ext" autocomplete="off" spellcheck="false"><button type="button" class="kd-icon-button" aria-label="删除后缀" data-tooltip="删除后缀">${iconMarkup("close")}</button>`;
   const templateInput = template.firstElementChild;
   if (identity.startsWith("group-")) templateInput.dataset.groupSuffix = "";
   else templateInput.dataset.downloadExtension = "";
@@ -331,7 +337,7 @@ function initGroupIconPicker() {
   groupIconDialog.className = "group-icon-dialog kd-panel";
   groupIconDialog.setAttribute("role", "dialog");
   groupIconDialog.setAttribute("aria-labelledby", "group-icon-title");
-  groupIconDialog.innerHTML = `<header><h2 id="group-icon-title">\u9009\u62e9\u5206\u7ec4\u56fe\u6807</h2><button type="button" class="kd-icon-button" aria-label="\u5173\u95ed">${iconMarkup("close")}</button></header><div class="group-icon-grid"></div>`;
+  groupIconDialog.innerHTML = `<header><h2 id="group-icon-title">\u9009\u62e9\u5206\u7ec4\u56fe\u6807</h2><button type="button" class="kd-icon-button" aria-label="\u5173\u95ed" data-tooltip="\u5173\u95ed">${iconMarkup("close")}</button></header><div class="group-icon-grid"></div>`;
   groupIconDialog.querySelector("header button").addEventListener("click", () => groupIconDialog.close());
   groupIconDialog.addEventListener("click", event => {
     if (event.target === groupIconDialog) groupIconDialog.close();

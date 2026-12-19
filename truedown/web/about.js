@@ -1,4 +1,7 @@
+let aboutInfoLoaded = false;
+
 async function loadAbout(initial = false) {
+  if (initial !== true && aboutInfoLoaded) return;
   const epoch = routeEpoch;
   try {
     const [info, state] = await Promise.all([
@@ -7,6 +10,7 @@ async function loadAbout(initial = false) {
       loadAboutNotices(), loadSystemUpdateState(),
     ]);
     if (initial !== true && (currentPage !== "settings" || currentSettingsPage !== "about" || routeEpoch !== epoch)) return;
+    aboutInfoLoaded = true;
     document.getElementById("about-version").textContent = info.productVersion || info.version;
     document.getElementById("about-build").textContent = `${info.buildNumber} / ${String(info.commit || "").slice(0, 12)}`;
     document.getElementById("about-connection").setAttribute("data-i18n-text", state ? state.owned ? "桌面托管" : "独立本地服务" : "HTTP 控制台");

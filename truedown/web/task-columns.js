@@ -56,27 +56,48 @@ function updateTaskScrollShadows(scroller, overflow = scroller.scrollWidth - scr
   scroller.toggleAttribute("data-overflow-right", overflow - left > 0.5);
 }
 
+let taskHeadingMinWidthCache = { key: "", values: new Map() };
+
 function applyTaskColumnLayout(table) {
-  table.dataset.hiddenColumns = [...hiddenTaskColumns].join(" ");
+  const hiddenValue = [...hiddenTaskColumns].join(" ");
+  if (table.dataset.hiddenColumns !== hiddenValue) table.dataset.hiddenColumns = hiddenValue;
   const visible = taskColumnOrder.filter(field => !hiddenTaskColumns.has(field));
   const automatic = visible.filter(field => !Object.hasOwn(taskColumnWidths, field));
   const widths = Object.fromEntries(visible.map(field => [field, taskColumnWidths[field] ?? taskColumnSizes[field][0]]));
   // Measure the localized, uppercase label and its sort icon at their rendered size.
-  const range = document.createRange();
+  const cacheKey = `${document.documentElement.lang}|${document.documentElement.dataset.layoutDensity || ""}|${document.documentElement.dataset.platform || ""}`;
+  if (taskHeadingMinWidthCache.key !== cacheKey) {
+    taskHeadingMinWidthCache = { key: cacheKey, values: new Map() };
+  }
+  let range = null;
+  let sharedHeadingPadding = null;
+  let sharedButtonGap = null;
   for (const field of automatic) {
-    const heading = table.querySelector(`.task-heading-${field}`);
-    const button = heading.querySelector(".sort-button");
-    range.selectNodeContents(button.firstChild);
-    const padding = getComputedStyle(heading);
-    const contentWidth = range.getBoundingClientRect().width + button.querySelector(".sort-indicator").offsetWidth
-      + parseFloat(getComputedStyle(button).columnGap) + parseFloat(padding.paddingLeft) + parseFloat(padding.paddingRight);
-    widths[field] = Math.max(widths[field], Math.ceil(contentWidth));
+    let minWidth = taskHeadingMinWidthCache.values.get(field);
+    if (minWidth === undefined) {
+      const heading = table.querySelector(`.task-heading-${field}`);
+      const button = heading.querySelector(".sort-button");
+      range ||= document.createRange();
+      range.selectNodeContents(button.firstChild);
+      if (sharedHeadingPadding === null) {
+        const padding = getComputedStyle(heading);
+        sharedHeadingPadding = (parseFloat(padding.paddingLeft) || 0) + (parseFloat(padding.paddingRight) || 0);
+        sharedButtonGap = parseFloat(getComputedStyle(button).columnGap) || 0;
+      }
+      const contentWidth = range.getBoundingClientRect().width + button.querySelector(".sort-indicator").offsetWidth
+        + sharedButtonGap + sharedHeadingPadding;
+      minWidth = Math.ceil(contentWidth);
+      if (minWidth > 0) taskHeadingMinWidthCache.values.set(field, minWidth);
+    }
+    widths[field] = Math.max(widths[field], minWidth);
   }
   const viewport = els.tasksWrap.clientWidth;
   const focused = document.activeElement;
   const actionGroup = focused?.closest(".row-actions");
   const condensed = viewport < 600;
-  els.tasksWrap.toggleAttribute("data-condensed-actions", condensed);
+  if (els.tasksWrap.hasAttribute("data-condensed-actions") !== condensed) {
+    els.tasksWrap.toggleAttribute("data-condensed-actions", condensed);
+  }
   if (actionGroup && table.contains(actionGroup) && !focused.checkVisibility()) {
     const next = condensed ? actionGroup.querySelector("[data-task-menu]") : actionGroup.querySelector("button[data-action]:enabled");
     (next || els.tasksWrap).focus({ preventScroll: true });

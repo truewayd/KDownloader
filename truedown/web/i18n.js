@@ -69,16 +69,23 @@
   // Repeated status/attribute writes should not rescan the full catalog. Keep
   // the cache bounded: dynamic diagnostics and progress strings are unbounded.
   const translations = new Map();
+  const cjkPattern = /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/;
   function translate(value, allowFragments = false) {
     const trimmed = value.trim();
-    const cacheKey = `${language()}:${allowFragments}:${trimmed}`;
+    if (!trimmed) return value;
+    const lang = language();
+    if (lang !== 'en') {
+      if (!Object.hasOwn(chinese, trimmed)) return value;
+      return value.replace(trimmed, () => chinese[trimmed]);
+    }
+    if (Object.hasOwn(messages, trimmed)) return value.replace(trimmed, () => messages[trimmed]);
+    if (trimmed.length > 4096 || !cjkPattern.test(trimmed)) return value;
+    const cacheKey = `${allowFragments}:${trimmed}`;
     let output = translations.get(cacheKey);
     if (output === undefined) {
-      output = language() === 'en' ? english(trimmed, allowFragments) : (chinese[trimmed] || trimmed);
-      if (trimmed.length <= 4096) {
-        if (translations.size >= 1024) translations.delete(translations.keys().next().value);
-        translations.set(cacheKey, output);
-      }
+      output = english(trimmed, allowFragments);
+      if (translations.size >= 1024) translations.delete(translations.keys().next().value);
+      translations.set(cacheKey, output);
     }
     return value.replace(trimmed, () => output);
   }
