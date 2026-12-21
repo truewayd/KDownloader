@@ -5,11 +5,13 @@ const lanSave = document.getElementById("lan-save");
 const lanDiscover = document.getElementById("lan-discover");
 const lanFeedback = document.getElementById("lan-feedback");
 const lanJobs = document.getElementById("lan-jobs");
+const lanMoveLocal = document.getElementById("lan-move-local");
 const lanActivePorts = document.getElementById("lan-active-ports");
 const lanPortsUnavailable = "无法启动接收服务，两组端口均不可用。请检查 TCP 15152 与 UDP 15153，或 TCP 18152 与 UDP 18153。";
 let lanTimer, lanSnapshot, lanReading = false, lanWriting = false;
 let lanJobSignature = "";
 let lanMutation = 0;
+let lanConfirmingMove = false;
 
 function lanPageVisible() {
   return !document.hidden && currentPage === "settings" && currentSettingsPage === "general";
@@ -75,11 +77,12 @@ function applyLANState(value, resetForm) {
     TrueDownI18n.format("任务接收 TCP {0}，设备发现 UDP {1}。", value.transferPort, value.discoveryPort);
   const receipts = document.getElementById("lan-receipts");
   receipts.hidden = !value.jobs.length;
+  lanMoveLocal.hidden = value.mode === "send" || !value.pending;
   const signature = JSON.stringify([value.mode, value.peerId, TrueDownI18n.language, value.jobs]);
   if (signature === lanJobSignature) return;
   lanJobSignature = signature;
-  const states = { pending: "等待回执", received: "接收设备已入队", rejected: "接收设备拒绝任务", expired: "转发已过期", cancelled: "已取消重试" };
-  const reasons = { offline: "未发现接收设备", connection: "连接失败或配对码不匹配", receipt: "未收到有效回执", receiver: "接收设备暂时无法入队", storage: "回执保存失败" };
+  const states = { pending: "等待回执", received: "接收设备已入队", rejected: "接收设备拒绝任务", expired: "转发已过期", cancelled: "已取消重试", movingLocal: "等待加入本机队列", queuedLocal: "本机已入队" };
+  const reasons = { offline: "未发现接收设备", connection: "连接失败或配对码不匹配", receipt: "未收到有效回执", receiver: "接收设备暂时无法入队", storage: "回执保存失败", localQueue: "本机暂时无法入队，将自动重试" };
   const focusedJob = document.activeElement?.dataset?.lanJob;
   lanJobs.replaceChildren(...value.jobs.map((job) => {
     const row = document.createElement("li");
@@ -109,7 +112,7 @@ function applyLANState(value, resetForm) {
   if (focusedJob) lanJobs.querySelector(`[data-lan-job="${focusedJob}"]`)?.focus({ preventScroll: true });
 }
 
-async function writeLANState(path, body, button, errorMessage, resetForm = false) {
+async function writeLANState(path, body, button, errorMessage, successMessage, resetForm = false) {
   if (lanWriting) return;
   lanWriting = true;
   lanMutation++;
@@ -121,12 +124,15 @@ async function writeLANState(path, body, button, errorMessage, resetForm = false
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
     applyLANState(value, resetForm);
-    lanFeedback.textContent = resetForm ? "局域网设置已保存。" : "已取消后续重试。";
+    lanFeedback.textContent = typeof successMessage === "function" ? successMessage(value) : successMessage;
+    return value;
   } catch (error) {
     if (resetForm && error.message === "LAN_RECEIVE_PORTS_UNAVAILABLE") {
       errorMessage = lanPortsUnavailable;
     } else if (resetForm && error.message === "enter a private IPv4 address") {
       errorMessage = "接收设备地址应为私有 IPv4，不带端口，例如 192.168.1.6。";
+    } else if (error.message === "LAN_MOVE_UNAVAILABLE") {
+      errorMessage = "请先关闭转发，再添加到本机任务列表。";
     }
     lanFeedback.textContent = errorMessage;
   } finally {
@@ -137,8 +143,30 @@ async function writeLANState(path, body, button, errorMessage, resetForm = false
   }
 }
 
+async function confirmLANMove(value) {
+  if (!value || value.mode === "send" || lanWriting || lanConfirmingMove) return;
+  const jobs = value.jobs.filter((job) => job.state === "pending");
+  if (!jobs.length) return;
+  lanConfirmingMove = true;
+  try {
+    const count = jobs.reduce((total, job) => total + job.count, 0);
+    const accepted = await confirmAction({
+      title: "添加到本机任务列表",
+      message: TrueDownI18n.format("将 {0} 项暂存下载添加到本机？本机已有任务优先处理。若接收设备已入队但回执丢失，两台设备都可能下载。", count),
+      confirmLabel: "添加到本机任务列表",
+      cancelLabel: "继续暂存",
+    });
+    if (accepted) await writeLANState("/settings/lan-transfer/move-local", { ids: jobs.map((job) => job.id) },
+      lanMoveLocal, "暂时无法转入本机，请稍后重试。", ({ moved }) =>
+        moved ? "已安排转入本机任务列表。" : "所选任务已处理，当前无需转入本机。");
+  } finally {
+    lanConfirmingMove = false;
+  }
+}
+
 lanMode.addEventListener("change", renderLANFields);
-lanSave.addEventListener("click", () => {
+lanMoveLocal.addEventListener("click", () => confirmLANMove(lanSnapshot));
+lanSave.addEventListener("click", async () => {
   const peerId = lanPeer.value.trim().toLowerCase();
   if ((lanMode.value === "send" || peerId && lanMode.value === "receive") &&
       (!/^[a-f0-9]{64}$/.test(peerId) || peerId === lanSnapshot.deviceId)) {
@@ -146,8 +174,10 @@ lanSave.addEventListener("click", () => {
     lanPeer.focus();
     return;
   }
-  writeLANState("/settings/lan-transfer", { mode: lanMode.value, peerId, address: lanAddress.value.trim() },
-    lanSave, "无法保存局域网设置，请重试。", true);
+  const wasForwarding = lanSnapshot.mode === "send";
+  const value = await writeLANState("/settings/lan-transfer", { mode: lanMode.value, peerId, address: lanAddress.value.trim() },
+    lanSave, "无法保存局域网设置，请重试。", "局域网设置已保存。", true);
+  if (wasForwarding) await confirmLANMove(value);
 });
 lanDiscover.addEventListener("click", async () => {
   const peerId = lanPeer.value.trim().toLowerCase();
@@ -175,7 +205,7 @@ lanJobs.addEventListener("click", async (event) => {
   if (!button || lanWriting) return;
   if (!await confirmAction({ title: "取消重试", message: "如果接收设备此前已入队，取消重试后它仍会处理任务。", confirmLabel: "取消重试" })) return;
   writeLANState("/settings/lan-transfer/cancel", { id: button.dataset.lanJob }, button,
-    "任务暂时无法取消，请刷新后重试。");
+    "任务暂时无法取消，请刷新后重试。", "已取消后续重试。");
 });
 document.addEventListener("visibilitychange", () => scheduleLANRefresh(true));
 window.addEventListener("pagehide", () => clearTimeout(lanTimer));

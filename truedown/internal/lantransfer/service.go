@@ -63,6 +63,7 @@ type job struct {
 	Digest   string          `json:"digest,omitempty"`
 	next     time.Time
 	attempts int
+	received bool
 }
 
 type Snapshot struct {
@@ -77,6 +78,7 @@ type Snapshot struct {
 }
 
 var ErrReceivePortsUnavailable = errors.New("LAN receiver port pairs unavailable")
+var ErrLocalMoveUnavailable = errors.New("assignments are not available to move to this device")
 
 type Service struct {
 	mu                   sync.Mutex
@@ -87,21 +89,23 @@ type Service struct {
 	receiver             *receiver
 	listenerError        bool
 	handler              http.Handler
+	acceptLocal          func(context.Context, string, []downloader.BrowserImportItem, bool) error
 	ctx                  context.Context
 	stop                 context.CancelFunc
 	wake                 chan struct{}
 	done                 chan struct{}
 	inflight             string
+	deliveryDone         chan struct{}
 	cancelDelivery       context.CancelFunc
 }
 
-func Open(configDir, stateDir string, handler http.Handler) (*Service, error) {
+func Open(configDir, stateDir string, handler http.Handler, acceptLocal func(context.Context, string, []downloader.BrowserImportItem, bool) error) (*Service, error) {
 	identity, err := loadIdentity(filepath.Join(configDir, "lan-identity.json"))
 	if err != nil {
 		return nil, err
 	}
 	s := &Service{
-		identity: identity, handler: handler,
+		identity: identity, handler: handler, acceptLocal: acceptLocal,
 		configFile: filepath.Join(configDir, "lan-transfer.json"),
 		stateDir:   filepath.Join(stateDir, "lan-outbox"),
 		settings:   Settings{Mode: ModeLocal},
@@ -211,7 +215,9 @@ func (s *Service) SetSettings(settings Settings) error {
 		}
 		return errors.New("could not save LAN transfer settings")
 	}
-	if s.settings != settings && s.cancelDelivery != nil {
+	// Give a send already underway its bounded opportunity to return a
+	// receipt when forwarding is disabled. New sends stop immediately.
+	if s.settings != settings && settings.Mode == ModeSend && s.cancelDelivery != nil {
 		s.cancelDelivery()
 	}
 	s.settings = settings
@@ -242,8 +248,12 @@ func (s *Service) Snapshot() Snapshot {
 	}
 	for _, entry := range s.jobs {
 		if entry.ID != "" {
-			view.Jobs = append(view.Jobs, entry.JobStatus)
-			if entry.State == "pending" {
+			status := entry.JobStatus
+			if entry.received {
+				status.State = "received"
+			}
+			view.Jobs = append(view.Jobs, status)
+			if status.State == "pending" {
 				view.Pending++
 			}
 		}
@@ -306,6 +316,9 @@ func (s *Service) Offer(items []downloader.BrowserImportItem, paused bool, valid
 			}
 			count++
 			size += len(entry.Payload)
+		} else if entry.State == "movingLocal" {
+			count++
+			size += len(entry.Payload)
 		} else if slot < 0 || entry.Updated.Before(s.jobs[slot].Updated) {
 			slot = i
 		}
@@ -340,16 +353,93 @@ func (s *Service) Cancel(id string) error {
 		return errors.New("assignment is currently being sent; retry shortly")
 	}
 	for i, entry := range s.jobs {
-		if entry.ID == id && entry.State == "pending" {
+		if entry.ID == id && entry.State == "pending" && !entry.received {
 			return s.finish(i, entry, "cancelled", "")
 		}
 	}
 	return errors.New("assignment is no longer pending")
 }
 
+// MoveLocal records the user's routing choice before the worker admits the
+// assignments. The same receipt ID makes retries after a restart safe.
+func (s *Service) MoveLocal(ctx context.Context, ids []string) (int, error) {
+	if len(ids) == 0 || len(ids) > pendingLimit {
+		return 0, &downloader.ValidationError{Message: "invalid assignment selection"}
+	}
+	for {
+		s.mu.Lock()
+		if s.settings.Mode == ModeSend || s.acceptLocal == nil {
+			s.mu.Unlock()
+			return 0, ErrLocalMoveUnavailable
+		}
+		if done := s.deliveryDone; done != nil && slices.Contains(ids, s.inflight) {
+			s.mu.Unlock()
+			select {
+			case <-done:
+				continue
+			case <-ctx.Done():
+				return 0, ctx.Err()
+			}
+		}
+		break
+	}
+	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	defer s.signal()
+	moved := 0
+	for i, entry := range s.jobs {
+		if entry.State != "pending" || entry.received || !slices.Contains(ids, entry.ID) {
+			continue
+		}
+		entry.State, entry.Reason, entry.Updated = "movingLocal", "", time.Now()
+		entry.next = time.Time{}
+		if err := s.saveJob(i, entry); err != nil {
+			return moved, err
+		}
+		moved++
+	}
+	return moved, nil
+}
+
+func (s *Service) moveNextLocal() bool {
+	s.mu.Lock()
+	index := -1
+	now := time.Now()
+	for i, entry := range s.jobs {
+		if entry.State == "movingLocal" && !now.Before(entry.next) &&
+			(index < 0 || entry.Created.Before(s.jobs[index].Created)) {
+			index = i
+		}
+	}
+	if index < 0 || s.acceptLocal == nil {
+		s.mu.Unlock()
+		return false
+	}
+	entry := s.jobs[index]
+	s.mu.Unlock()
+
+	var assignment Assignment
+	err := json.Unmarshal(entry.Payload, &assignment)
+	if err == nil {
+		err = s.acceptLocal(s.ctx, entry.ID, assignment.Items, assignment.Paused)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err == nil && s.finish(index, entry, "queuedLocal", "") == nil {
+		return true
+	}
+	s.jobs[index].next = time.Now().Add(2 * time.Second)
+	s.jobs[index].Reason = "localQueue"
+	return s.ctx.Err() == nil
+}
+
 func (s *Service) finish(index int, entry job, state, reason string) error {
 	entry.State, entry.Reason, entry.Updated = state, reason, time.Now()
 	entry.Payload, entry.Digest = nil, ""
+	entry.received = false
 	return s.saveJob(index, entry)
 }
 
@@ -365,7 +455,7 @@ func (s *Service) run() {
 	timer := time.NewTicker(2 * time.Second)
 	defer timer.Stop()
 	for s.ctx.Err() == nil {
-		for s.ctx.Err() == nil && s.deliverNext() {
+		for s.ctx.Err() == nil && (s.moveNextLocal() || s.deliverNext()) {
 		}
 		select {
 		case <-s.ctx.Done():
@@ -382,6 +472,12 @@ func (s *Service) deliverNext() bool {
 	index := -1
 	for i, entry := range s.jobs {
 		if entry.State != "pending" || now.Before(entry.next) {
+			continue
+		}
+		if entry.received {
+			if s.finish(i, entry, "received", "") != nil {
+				s.jobs[i].next = now.Add(time.Minute)
+			}
 			continue
 		}
 		if now.Sub(entry.Created) >= assignmentLifetime {
@@ -402,6 +498,7 @@ func (s *Service) deliverNext() bool {
 	entry, settings := s.jobs[index], s.settings
 	ctx, cancel := context.WithTimeout(s.ctx, 8*time.Second)
 	s.inflight, s.cancelDelivery = entry.ID, cancel
+	s.deliveryDone = make(chan struct{})
 	s.mu.Unlock()
 
 	state, reason := s.deliver(ctx, settings, entry)
@@ -409,10 +506,20 @@ func (s *Service) deliverNext() bool {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	close(s.deliveryDone)
+	s.deliveryDone = nil
 	s.inflight, s.cancelDelivery = "", nil
 	if state != "pending" {
 		if s.finish(index, entry, state, reason) == nil {
 			return true
+		}
+		if state == "received" {
+			// Preserve the valid remote receipt in memory while retrying
+			// its outbox write. This assignment must not move locally.
+			s.jobs[index].received = true
+			s.jobs[index].Reason = "storage"
+			s.jobs[index].next = time.Now().Add(2 * time.Second)
+			return false
 		}
 		reason = "storage"
 	}

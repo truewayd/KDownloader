@@ -44,7 +44,7 @@ type browserImport struct {
 // AcceptBrowserImport acknowledges only a committed inbox entry. Resolution
 // belongs to the manager lifetime, not the extension's 500 ms HTTP request.
 func (m *Manager) AcceptBrowserImport(ctx context.Context, items []BrowserImportItem, paused bool) error {
-	return m.acceptBrowserImport(ctx, "", items, paused)
+	return m.acceptBrowserImport(ctx, "", items, paused, false)
 }
 
 var ErrLANImportConflict = errors.New("LAN assignment ID already used for a different request")
@@ -53,11 +53,15 @@ func (m *Manager) AcceptLANImport(ctx context.Context, id string, items []Browse
 	if id == "" {
 		return &ValidationError{Message: "assignment ID is required"}
 	}
-	return m.acceptBrowserImport(ctx, id, items, paused)
+	return m.acceptBrowserImport(ctx, id, items, paused, true)
 }
 
-func (m *Manager) acceptBrowserImport(ctx context.Context, id string, items []BrowserImportItem, paused bool) error {
-	data, err := m.browserImportData(items, paused, id != "")
+func (m *Manager) AcceptReclaimedLANImport(ctx context.Context, id string, items []BrowserImportItem, paused bool) error {
+	return m.acceptBrowserImport(ctx, "local:"+id, items, paused, true)
+}
+
+func (m *Manager) acceptBrowserImport(ctx context.Context, id string, items []BrowserImportItem, paused, useTaskDefaults bool) error {
+	data, err := m.browserImportData(items, paused, useTaskDefaults)
 	if err != nil {
 		return err
 	}
@@ -328,7 +332,9 @@ func (s *recordStore) insertBrowserImport(data []byte, fingerprint string) error
 func (s *recordStore) nextBrowserImport() (*browserImport, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.db.Query(`SELECT id,next_item,request_json FROM browser_imports ORDER BY id LIMIT 1`)
+	// Existing local intake takes precedence over reclaimed assignments.
+	rows, err := s.db.Query(`SELECT id,next_item,request_json FROM browser_imports
+		ORDER BY (fingerprint GLOB 'lan:local:*'), id LIMIT 1`)
 	if err != nil {
 		return nil, err
 	}

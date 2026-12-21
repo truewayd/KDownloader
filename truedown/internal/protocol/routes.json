@@ -27,6 +27,7 @@
   "/settings/lan-transfer": ["GET", "POST"],
   "/settings/lan-transfer/discover": ["POST"],
   "/settings/lan-transfer/cancel": ["POST"],
+  "/settings/lan-transfer/move-local": ["POST"],
   "/settings/task-defaults": [
     "GET",
     "POST"

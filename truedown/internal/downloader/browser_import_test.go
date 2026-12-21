@@ -97,6 +97,37 @@ func TestLANReceiptSurvivesInboxRetirementAndRestart(t *testing.T) {
 	}
 }
 
+func TestLocalInboxPrecedesReclaimedLANAssignment(t *testing.T) {
+	store, err := openRecordStore(filepath.Join(t.TempDir(), "records.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	reclaimed := []byte(`{"items":[{"link":"https://example.test/reclaimed"}],"paused":true,"remote":true}`)
+	local := []byte(`{"items":[{"link":"https://example.test/local"}],"paused":true}`)
+	if err := store.enqueueBrowserImportWithReceipt(reclaimed, "local:assignment"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.enqueueBrowserImport(local); err != nil {
+		t.Fatal(err)
+	}
+	for _, link := range []string{"https://example.test/local", "https://example.test/reclaimed"} {
+		entry, err := store.nextBrowserImport()
+		if err != nil || entry == nil || entry.request.Items[0].Link != link {
+			t.Fatalf("wanted %s, got %+v, err=%v", link, entry, err)
+		}
+		if err := store.advanceBrowserImport(entry.id, 1, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.enqueueBrowserImportWithReceipt(reclaimed, "local:assignment"); err != nil {
+		t.Fatal(err)
+	}
+	if entry, err := store.nextBrowserImport(); err != nil || entry != nil {
+		t.Fatalf("reclaimed assignment was queued twice: %+v, err=%v", entry, err)
+	}
+}
+
 func TestBrowserImportDurableAcknowledgementAndRestart(t *testing.T) {
 	root := t.TempDir()
 	open := func() *Manager {

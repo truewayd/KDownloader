@@ -138,7 +138,7 @@ func Run(ctx context.Context, options Options) (resultErr error) {
 		nativeExecutable = os.Getenv("TRUEDOWN_DESKTOP_EXECUTABLE")
 	}
 	host := &managerHost{}
-	relay, err := lantransfer.Open(location.Paths.Config, location.Paths.State, host)
+	relay, err := lantransfer.Open(location.Paths.Config, location.Paths.State, host, host.acceptReclaimedLANImport)
 	if err != nil {
 		return fmt.Errorf("initialize LAN transfer: %w", err)
 	}

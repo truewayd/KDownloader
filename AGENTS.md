@@ -114,6 +114,8 @@ Pawchive Watch stores `{ schemaVersion: 1, watches }` in local storage and keeps
 
 ## TrueDown Runtime
 
+- Disabling LAN forwarding stops new remote sends. The Settings window offers to move pending assignments to this device after any selected in-flight delivery settles. A confirmed remote receipt excludes that assignment from local admission. Persist the user's move before admitting it through the local inbox with an idempotent assignment receipt, preserve the pause intent, and process ordinary local imports first.
+
 - LAN task forwarding is opt-in and exclusive with local admission for new HTTP(S) submissions. The sender commits a bounded profile-local outbox before acknowledging clients and keeps each job bound to its original paired device. UDP discovery supplies untrusted endpoint candidates. The dedicated HTTPS receiver uses mutually pinned device certificates and same-subnet IPv4. If TCP 15152 or UDP 15153 cannot bind, the receiver releases the incomplete pair and tries TCP 18152 and UDP 18153. The sender discovers and validates both port pairs, including legacy replies on the primary pair. The native bridge grants LAN management routes to the Settings window, while both the primary API and native IPC reject the inbound LAN route. A receipt and its browser inbox record commit in one transaction, and retries reuse the same assignment ID. Receipt status means durable remote inbox admission, separate from resolver and download results. See `truedown/docs/lan-task-forwarding.md`.
 
 - The main workspace's toolbar and background context menu open the saved task-default save location, falling back to the system downloads folder when unset. The task-row action opens that task's own download directory.

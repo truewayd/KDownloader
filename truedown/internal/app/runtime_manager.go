@@ -177,6 +177,15 @@ func (host *managerHost) taskCount(status downloader.Status) int {
 	return current.manager.TaskCountByStatus(status)
 }
 
+func (host *managerHost) acceptReclaimedLANImport(ctx context.Context, id string, items []downloader.BrowserImportItem, paused bool) error {
+	host.mu.RLock()
+	defer host.mu.RUnlock()
+	if host.current == nil {
+		return downloader.ErrBrowserImportBusy
+	}
+	return host.current.manager.AcceptReclaimedLANImport(ctx, id, items, paused)
+}
+
 func (host *managerHost) restartNeedsConfirmation() bool {
 	if host == nil {
 		return true

@@ -60,6 +60,28 @@ func registerLANTransfer(mux *http.ServeMux, dm *downloader.Manager, relay *lant
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusOK, relay.Snapshot())
 	})
+	mux.HandleFunc("POST /settings/lan-transfer/move-local", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		var req struct {
+			IDs []string `json:"ids"`
+		}
+		if !decodeJSONRequest(w, r, 4096, &req) {
+			return
+		}
+		moved, err := relay.MoveLocal(r.Context(), req.IDs)
+		if err != nil {
+			if errors.Is(err, lantransfer.ErrLocalMoveUnavailable) {
+				http.Error(w, "LAN_MOVE_UNAVAILABLE", http.StatusConflict)
+				return
+			}
+			writeLANImportError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusAccepted, struct {
+			lantransfer.Snapshot
+			Moved int `json:"moved"`
+		}{Snapshot: relay.Snapshot(), Moved: moved})
+	})
 	// Only the separate, mutually authenticated LAN listener can reach this
 	// route. Neither secureHandler nor the desktop bridge admits it.
 	mux.HandleFunc("POST "+lantransfer.ImportPath, func(w http.ResponseWriter, r *http.Request) {

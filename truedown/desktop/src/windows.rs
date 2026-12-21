@@ -184,6 +184,7 @@ pub fn allowed(window: &str, method: &str, path: &str) -> bool {
                 "/settings/lan-transfer",
                 "/settings/lan-transfer/discover",
                 "/settings/lan-transfer/cancel",
+                "/settings/lan-transfer/move-local",
                 "/settings/task-defaults",
                 "/settings/file-groups",
                 "/settings/tracker-research",
@@ -783,6 +784,7 @@ mod tests {
             ("POST", "/settings/lan-transfer"),
             ("POST", "/settings/lan-transfer/discover"),
             ("POST", "/settings/lan-transfer/cancel"),
+            ("POST", "/settings/lan-transfer/move-local"),
         ] {
             assert!(crate::bridge::Request::new(method, path).validate().is_ok());
             assert!(allowed("settings", method, path));
