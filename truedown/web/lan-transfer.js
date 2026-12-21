@@ -81,7 +81,7 @@ function applyLANState(value, resetForm) {
   const signature = JSON.stringify([value.mode, value.peerId, TrueDownI18n.language, value.jobs]);
   if (signature === lanJobSignature) return;
   lanJobSignature = signature;
-  const states = { pending: "等待回执", received: "接收设备已入队", rejected: "接收设备拒绝任务", expired: "转发已过期", cancelled: "已取消重试", movingLocal: "等待加入本机队列", queuedLocal: "本机已入队" };
+  const states = { pending: "等待回执", received: "接收设备已入队", rejected: "接收设备拒绝任务", expired: "转发已过期", cancelled: "已取消重试", movingLocal: "等待加入本机队列" };
   const reasons = { offline: "未发现接收设备", connection: "连接失败或配对码不匹配", receipt: "未收到有效回执", receiver: "接收设备暂时无法入队", storage: "回执保存失败", localQueue: "本机暂时无法入队，将自动重试" };
   const focusedJob = document.activeElement?.dataset?.lanJob;
   lanJobs.replaceChildren(...value.jobs.map((job) => {

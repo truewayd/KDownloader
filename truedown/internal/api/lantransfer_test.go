@@ -121,7 +121,7 @@ func TestLANPendingAssignmentMovesToLocalAfterForwardingStops(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if jobs := relay.Snapshot().Jobs; jobs[0].State != "movingLocal" || len(manager.ListTasks()) != 0 {
+	if jobs := relay.Snapshot().Jobs; len(jobs) != 1 || jobs[0].State != "movingLocal" || len(manager.ListTasks()) != 0 {
 		t.Fatal("the move must remain pending while the local inbox is busy")
 	}
 	relay.Close()
@@ -134,7 +134,7 @@ func TestLANPendingAssignmentMovesToLocalAfterForwardingStops(t *testing.T) {
 	deadline = time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		jobs, tasks := relay.Snapshot().Jobs, manager.ListTasks()
-		if jobs[0].State == "queuedLocal" && len(tasks) == 1 {
+		if len(jobs) == 0 && len(tasks) == 1 {
 			if tasks[0].Status != downloader.StatusPaused {
 				t.Fatalf("local task status=%s", tasks[0].Status)
 			}

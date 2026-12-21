@@ -19,7 +19,6 @@ window.TrueDownEnglish = Object.freeze({
   "将 {0} 项暂存下载添加到本机？本机已有任务优先处理。若接收设备已入队但回执丢失，两台设备都可能下载。": "Add {0} pending downloads to this device? Existing local tasks go first. Both devices may download an item if the receiving device queued it and the receipt was lost.",
   "继续暂存": "Keep pending",
   "等待加入本机队列": "Waiting to join the local queue",
-  "本机已入队": "Queued on this device",
   "本机暂时无法入队，将自动重试": "The local queue is temporarily unavailable. TrueDown will retry.",
   "请先关闭转发，再添加到本机任务列表。": "Turn off forwarding before adding assignments to this device.",
   "所选任务已处理，当前无需转入本机。": "The selected assignments have already been handled.",

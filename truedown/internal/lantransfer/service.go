@@ -121,6 +121,10 @@ func Open(configDir, stateDir string, handler http.Handler, acceptLocal func(con
 		if err := readJSON(s.slotPath(index), MaxPayload+4096, &s.jobs[index]); err != nil && !os.IsNotExist(err) {
 			return nil, err
 		}
+		// Older builds retained a display record after local inbox admission.
+		if s.jobs[index].State == "queuedLocal" {
+			s.jobs[index] = job{}
+		}
 	}
 	s.ctx, s.stop = context.WithCancel(context.Background())
 	if s.settings.Mode == ModeReceive {
@@ -428,7 +432,8 @@ func (s *Service) moveNextLocal() bool {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err == nil && s.finish(index, entry, "queuedLocal", "") == nil {
+	// The local inbox transaction has its own receipt for crash-safe replay.
+	if err == nil && s.saveJob(index, job{}) == nil {
 		return true
 	}
 	s.jobs[index].next = time.Now().Add(2 * time.Second)
