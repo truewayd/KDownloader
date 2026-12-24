@@ -30,7 +30,7 @@ KDownloader is a dependency-free Chrome Manifest V3 extension for discovering, c
 - Adds post and creator downloads to Kemono, Coomer, Pawchive, Cum.st, and CoomerFans, with favorites flags on Kemono and Coomer.
 - For Cum.st, search from the popup or paste `https://cum.st/creators/<service>/<id>` into Creator Fetch for incremental, full, or links-only processing (up to 10,000 posts). The page action uses the displayed creator's post cards. Matching Coomer posts share download history. Watch and DMs remain Pawchive-only.
 - Provides Creator Fetch modes for incremental downloads, full fetches, external-link exports, and Pawchive DM exports.
-- Tracks download history in IndexedDB with paged export and chunked, duplicate-safe import.
+- Download history supports paged export. File imports and Gist downloads add missing posts and report added and skipped counts. Matching source, service, creator and post IDs preserve the local record. Duplicate identities within a file reject the import without changing local history.
 - Watches Pawchive creators for updates and supports manual or scheduled checks.
 - Dispatches to loopback-only AB-compatible or Gopeed backends, with an explicit Chrome-download fallback after total failure.
 - Provides off, Engineering-group and custom suffix filters for supported site media. Optional authenticated synchronization reads TrueDown's shared MEGA, Dropbox and Google Drive folder filter into KDownloader, without overwriting TrueDown. Also includes external-link filtering, creator search caches, and optional GitHub Gist sync.

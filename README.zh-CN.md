@@ -30,7 +30,7 @@ KDownloader 是一个零运行时依赖的 Chrome Manifest V3 扩展，用于发
 - 支持 Kemono、Coomer、Pawchive、Cum.st 和 CoomerFans 的帖子与创作者下载，Kemono 和 Coomer 还支持收藏页标记。
 - Cum.st 可从弹窗搜索，也可将 `https://cum.st/creators/<服务>/<用户ID>` 粘贴到 Creator Fetch，选择增量、全量或仅导出外链（最多 10,000 帖）。整页下载按页面上该创作者的帖子卡片收集。与 Coomer 的同一帖子共用下载历史。监控和私信导出仅限 Pawchive。
 - 提供增量下载、全量抓取、外链导出和 Pawchive 私信导出等 Creator Fetch 模式。
-- 使用 IndexedDB 记录下载历史，支持分页导出和分块、重复安全的导入流程。
+- 下载历史支持分页导出。本地文件导入和 Gist 下载只补充新记录。来源、平台、创作者和帖子 ID 相同时保留本地记录，合并后显示新增和跳过的条数。文件内部有重复记录时，整次导入失败，原有历史不变。
 - 支持关注 Pawchive 创作者，并可手动或定时检查更新。
 - 可向仅限本机回环地址的 AB 兼容后端或 Gopeed 分发任务；全部失败后才会提供明确确认的 Chrome 下载回退。
 - 支持不过滤、工程分组和自定义后缀三种站点文件过滤模式；可从 TrueDown 读取 MEGA、Dropbox、Google Drive 共用的目录展开过滤器，不再反向覆盖 TrueDown。另支持外链过滤、创作者搜索缓存和可选的 GitHub Gist 同步。
