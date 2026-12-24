@@ -20,6 +20,7 @@ const ABANDONED_IMPORT_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_IMPORT_RECORDS = 1_000_000;
 const MAX_IMPORT_CHUNKS = 4096;
 const MAX_IMPORT_SESSIONS = 8;
+const HISTORY_PAGE_SIZE = 512;
 const MAX_IMPORT_CHUNK_BYTES = 8 * 1024 * 1024;
 const MAX_IMPORT_BYTES = 256 * 1024 * 1024;
 const MAX_IMPORT_JSON_CODE_UNITS = 64 * 1024 * 1024;
@@ -305,8 +306,8 @@ function generationRange(generation) {
   );
 }
 
-function historyIdentityToken(record) {
-  return JSON.stringify([record.source, record.service, record.userId, record.postId]);
+function recordKey(record) {
+  return [record.source, record.service, record.userId, record.postId];
 }
 
 function duplicateHistoryIdentityError(record) {
@@ -354,22 +355,6 @@ async function readAllHistoryRecords() {
   return staged.map(stripGeneration);
 }
 
-async function replaceAllHistoryRecords(records) {
-  const sessionId = await beginImportSession({
-    schemaVersion: HISTORY_SCHEMA_VERSION,
-    exportedAt: new Date().toISOString(),
-    expectedRecords: records.length,
-  });
-  try {
-    for (let offset = 0, sequence = 0; offset < records.length; offset += 5000, sequence++) {
-      await appendImportChunk(sessionId, records.slice(offset, offset + 5000), { sequence });
-    }
-    await commitImportSession(sessionId);
-  } catch (error) {
-    await abortImportSession(sessionId).catch(() => {});
-    throw error;
-  }
-}
 
 function validateImportEnvelope(envelope, requireRecordCount = false) {
   if (!envelope || envelope.schemaVersion !== HISTORY_SCHEMA_VERSION) {
@@ -427,21 +412,29 @@ export async function beginImportSession(envelope) {
 
   const sessionId = createSessionId();
   const db = await openHistoryDB();
-  const transaction = db.transaction(IMPORT_META_STORE, "readwrite");
+  const transaction = db.transaction([IMPORT_META_STORE, HISTORY_STORE], "readwrite");
   const done = transactionToPromise(transaction);
   const metaStore = transaction.objectStore(IMPORT_META_STORE);
   let operationError = null;
+  const legacyRequest = transaction.objectStore(HISTORY_STORE).getAllKeys(undefined, 1);
   const sessionsRequest = metaStore.getAll();
   sessionsRequest.onsuccess = () => {
     try {
-      const sessionCount = (Array.isArray(sessionsRequest.result) ? sessionsRequest.result : [])
-        .filter((entry) => entry?.sessionId !== ACTIVE_GENERATION_ID)
-        .length;
-      if (sessionCount >= MAX_IMPORT_SESSIONS) {
+      const sessions = sessionsRequest.result;
+      const storedSessions = sessions.filter((entry) => entry.sessionId !== ACTIVE_GENERATION_ID && !entry.receipt);
+      if (storedSessions.length >= MAX_IMPORT_SESSIONS) {
         throw new Error(`History import session limit (${MAX_IMPORT_SESSIONS}) reached`);
       }
+      const receipts = sessions.filter((entry) => entry.receipt)
+        .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+      for (const receipt of receipts.slice(MAX_IMPORT_SESSIONS - 1)) metaStore.delete(receipt.sessionId);
+      const generation = sessions.find((entry) => entry.sessionId === ACTIVE_GENERATION_ID)?.generation;
+      const populated = generation
+        ? sessions.some((entry) => entry.sessionId === generation && entry.receivedRecords > 0)
+        : legacyRequest.result.length > 0;
       metaStore.put({
         sessionId,
+        paged: populated,
         schemaVersion: HISTORY_SCHEMA_VERSION,
         exportedAt: normalizedIsoTimestamp(envelope.exportedAt, "Invalid history JSON: exportedAt"),
         expectedRecords: envelope.expectedRecords ?? null,
@@ -471,12 +464,82 @@ async function calculateImportChunkDigest(records) {
   return Array.from(new Uint8Array(digest), (value) => value.toString(16).padStart(2, "0")).join("");
 }
 
+// Only await IndexedDB requests inside the transaction so the browser keeps it active.
+async function runImportTransaction(stores, operation) {
+  const db = await openHistoryDB();
+  const transaction = db.transaction(stores, "readwrite");
+  const done = transactionToPromise(transaction);
+  // A failed request also rejects done. Preserve the more specific request error.
+  done.catch(() => {});
+  try {
+    const result = await operation(transaction);
+    await done;
+    return result;
+  } catch (error) {
+    try { transaction.abort(); } catch { /* already aborted */ }
+    await done.catch(() => {});
+    throw error;
+  }
+}
+
+function addStagedRows(store, sessionId, records) {
+  return new Promise((resolve, reject) => {
+    let last;
+    for (const record of records) {
+      const request = store.add({ sessionId, ...record });
+      request.onerror = () => reject(request.error?.name === "ConstraintError"
+        ? duplicateHistoryIdentityError(record)
+        : request.error);
+      last = request;
+    }
+    // IndexedDB executes requests in order. Only the final success needs a callback.
+    last.onsuccess = () => resolve();
+  });
+}
+
+// The empty source is reserved for temporary pages, never live history.
+async function readStagedPage(store, sessionId, index) {
+  const page = await requestToPromise(store.get([sessionId, "", "", "", index]));
+  if (!page?.records?.length) throw new Error("Missing history import page");
+  return page.records;
+}
+
+async function stageImportRecords(store, meta, records) {
+  const { sessionId } = meta;
+  if (meta.paged) {
+    // Exports are in primary-key order. Disjoint ranges need no per-row writes
+    // or in-memory index to detect duplicates across chunks.
+    records.sort((a, b) => compareCompoundKeys(recordKey(a), recordKey(b)));
+    if (!meta.lastKey || compareCompoundKeys(meta.lastKey, recordKey(records[0])) < 0) {
+      meta.pageCount ??= 0;
+      for (let i = 0; i < records.length; i += HISTORY_PAGE_SIZE) {
+        store.add({
+          sessionId, source: "", service: "", userId: "", postId: meta.pageCount++,
+          records: records.slice(i, i + HISTORY_PAGE_SIZE),
+        });
+      }
+      meta.lastKey = recordKey(records.at(-1));
+      return;
+    }
+
+    // For overlapping ranges fall back once to the unique compound key.
+    for (let index = 0; index < meta.pageCount; index++) {
+      const page = await readStagedPage(store, sessionId, index);
+      await addStagedRows(store, sessionId, page);
+      store.delete([sessionId, "", "", "", index]);
+    }
+    meta.paged = false;
+  }
+  await addStagedRows(store, sessionId, records);
+}
+
 export async function appendImportChunk(sessionId, records, options = {}) {
   sessionId = normalizedImportSessionId(sessionId);
   if (!Array.isArray(records)) throw new Error("Import chunk records must be an array");
   if (records.length === 0) throw new Error("Import chunk records must not be empty");
   if (records.length > 5000) throw new Error("Import chunk exceeds 5000 records");
   const normalized = [];
+  const identities = new Set();
   let normalizedBytes = 0;
   for (const input of records) {
     const record = normalizeHistoryRecord(input, { strict: true });
@@ -484,161 +547,176 @@ export async function appendImportChunk(sessionId, records, options = {}) {
     if (normalizedBytes > MAX_IMPORT_CHUNK_BYTES) {
       throw new Error("Import chunk exceeds the 8 MiB safety limit");
     }
-    normalized.push(record);
-  }
-  const identities = new Set();
-  for (const record of normalized) {
-    const identity = historyIdentityToken(record);
+    const identity = JSON.stringify(recordKey(record));
     if (identities.has(identity)) throw duplicateHistoryIdentityError(record);
     identities.add(identity);
+    normalized.push(record);
   }
   const digest = await calculateImportChunkDigest(normalized);
-  const db = await openHistoryDB();
-  const transaction = db.transaction([IMPORT_STORE, IMPORT_META_STORE], "readwrite");
-  const done = transactionToPromise(transaction);
-  const importStore = transaction.objectStore(IMPORT_STORE);
-  const metaStore = transaction.objectStore(IMPORT_META_STORE);
-  let operationError = null;
-
-  const metaRequest = metaStore.get(sessionId);
-  metaRequest.onsuccess = () => {
-    try {
-      const meta = metaRequest.result;
-      if (!meta || meta.state !== "active") throw new Error("Import session is not active");
-      const sequence = options.sequence ?? meta.nextSequence;
-      if (!Number.isInteger(sequence) || sequence < 0) throw new Error("Invalid import chunk sequence");
-      if (sequence >= MAX_IMPORT_CHUNKS) throw new Error(`Import exceeds ${MAX_IMPORT_CHUNKS} chunks`);
-      if (sequence < meta.nextSequence) {
-        if (meta.chunks[String(sequence)] === digest) {
-          meta.updatedAtMs = Date.now();
-          metaStore.put(meta);
-          return;
-        }
-        throw new Error("Import chunk retry digest does not match");
-      }
-      if (sequence !== meta.nextSequence) throw new Error("Import chunks must be appended in order");
-      if (meta.receivedRecords + normalized.length > MAX_IMPORT_RECORDS) {
-        throw new Error(`History import exceeds ${MAX_IMPORT_RECORDS} records`);
-      }
-      if (meta.expectedRecords !== null && meta.receivedRecords + normalized.length > meta.expectedRecords) {
-        throw new Error("Import chunk exceeds the declared record count");
-      }
-      if (Number(meta.receivedBytes || 2) + normalizedBytes > MAX_IMPORT_BYTES) {
-        throw new Error("History import exceeds the 256 MiB safety limit");
-      }
-
-      for (const record of normalized) {
-        const addRequest = importStore.add({ sessionId, ...record });
-        addRequest.onerror = (event) => {
-          if (event && typeof event.preventDefault === "function") event.preventDefault();
-          if (operationError) return;
-          operationError = duplicateHistoryIdentityError(record);
-          try {
-            transaction.abort();
-          } catch (_) {
-            /* transaction may already be aborting */
-          }
-        };
-      }
-      meta.chunks[String(sequence)] = digest;
-      meta.nextSequence++;
-      meta.receivedRecords += normalized.length;
-      meta.receivedBytes = (meta.receivedBytes || 2) + normalizedBytes;
+  await runImportTransaction([IMPORT_STORE, IMPORT_META_STORE], async (transaction) => {
+    const metaStore = transaction.objectStore(IMPORT_META_STORE);
+    const meta = await requestToPromise(metaStore.get(sessionId));
+    if (!meta || meta.state !== "active") throw new Error("Import session is not active");
+    const sequence = options.sequence ?? meta.nextSequence;
+    if (!Number.isInteger(sequence) || sequence < 0) throw new Error("Invalid import chunk sequence");
+    if (sequence >= MAX_IMPORT_CHUNKS) throw new Error(`Import exceeds ${MAX_IMPORT_CHUNKS} chunks`);
+    if (sequence < meta.nextSequence) {
+      if (meta.chunks[String(sequence)] !== digest) throw new Error("Import chunk retry digest does not match");
       meta.updatedAtMs = Date.now();
       metaStore.put(meta);
-    } catch (error) {
-      operationError = error;
-      transaction.abort();
+      return;
     }
-  };
-
-  try {
-    await done;
-  } catch (error) {
-    throw operationError || error;
-  }
+    if (sequence !== meta.nextSequence) throw new Error("Import chunks must be appended in order");
+    if (meta.receivedRecords + normalized.length > MAX_IMPORT_RECORDS) {
+      throw new Error(`History import exceeds ${MAX_IMPORT_RECORDS} records`);
+    }
+    if (meta.expectedRecords !== null && meta.receivedRecords + normalized.length > meta.expectedRecords) {
+      throw new Error("Import chunk exceeds the declared record count");
+    }
+    if (meta.receivedBytes + normalizedBytes > MAX_IMPORT_BYTES) {
+      throw new Error("History import exceeds the 256 MiB safety limit");
+    }
+    await stageImportRecords(transaction.objectStore(IMPORT_STORE), meta, normalized);
+    meta.chunks[String(sequence)] = digest;
+    meta.nextSequence++;
+    meta.receivedRecords += normalized.length;
+    meta.receivedBytes += normalizedBytes;
+    meta.updatedAtMs = Date.now();
+    metaStore.put(meta);
+  });
   return { accepted: normalized.length };
 }
 
-export async function commitImportSession(sessionId) {
-  sessionId = normalizedImportSessionId(sessionId);
-  const db = await openHistoryDB();
-  const transaction = db.transaction(IMPORT_META_STORE, "readwrite");
-  const done = transactionToPromise(transaction);
-  const metaStore = transaction.objectStore(IMPORT_META_STORE);
-  let operationError = null;
-  let previousGeneration = null;
-  let activeGenerationAfterCommit = null;
-  let committedNow = false;
+async function missingHistoryKeys(store, keys) {
+  if (!keys.length) return [];
+  const range = IDBKeyRange.bound(keys[0], keys.at(-1));
+  const existing = await requestToPromise(store.getAllKeys(range, keys.length + 1));
+  if (!existing.length) return keys;
+  if (existing.length > keys.length) {
+    // Sparse imports can span millions of unrelated local records.
+    const found = await Promise.all(keys.map((key) => requestToPromise(store.getKey(key))));
+    return keys.filter((_, index) => found[index] === undefined);
+  }
+  let index = 0;
+  return keys.filter((key) => {
+    while (index < existing.length && compareCompoundKeys(existing[index], key) < 0) index++;
+    return index === existing.length || compareCompoundKeys(existing[index], key) !== 0;
+  });
+}
 
-  const fail = (error) => {
-    operationError = error;
-    transaction.abort();
-  };
-  const metaRequest = metaStore.get(sessionId);
-  metaRequest.onsuccess = () => {
-    try {
-      const meta = metaRequest.result;
+async function mergeStagedHistory(transaction, meta, generation) {
+  const staged = transaction.objectStore(IMPORT_STORE);
+  const live = generation ? staged : transaction.objectStore(HISTORY_STORE);
+  const prefix = generation ? [generation] : [];
+  const legacy = await requestToPromise(live.getKey(IDBKeyRange.bound(
+    [...prefix, "pawchive", ""], [...prefix, "pawchive", []]
+  )));
+  let added = 0;
+  let bytes = 0;
+  let processed = 0;
+  let after = null;
+  for (let index = 0; processed < meta.receivedRecords; index++) {
+    let records;
+    if (meta.paged) {
+      records = await readStagedPage(staged, meta.sessionId, index);
+    } else {
+      const range = after
+        ? IDBKeyRange.bound([meta.sessionId, ...after], [meta.sessionId, []], true)
+        : generationRange(meta.sessionId);
+      records = (await requestToPromise(staged.getAll(range, HISTORY_PAGE_SIZE))).map(stripGeneration);
+      if (!records.length) throw new Error("Missing staged history records");
+      after = recordKey(records.at(-1));
+    }
+    processed += records.length;
+    const keys = records.map((record) => [...prefix, ...recordKey(record)]);
+    const missing = new Set(await missingHistoryKeys(live, keys));
+    if (legacy !== undefined) {
+      const shared = keys.filter((key) => missing.has(key) && key[prefix.length] === "default");
+      const aliases = shared.map((key) => [...prefix, "pawchive", ...key.slice(-3)]);
+      const absent = new Set(await missingHistoryKeys(live, aliases));
+      aliases.forEach((key, i) => { if (!absent.has(key)) missing.delete(shared[i]); });
+    }
+    records.forEach((record, i) => {
+      if (!missing.has(keys[i])) return;
+      live.add(generation ? { sessionId: generation, ...record } : record);
+      added++;
+      bytes += estimateRecordBytes(record);
+    });
+  }
+  if (processed !== meta.receivedRecords) throw new Error("Invalid staged history count");
+  staged.delete(generationRange(meta.sessionId));
+  return { added, bytes };
+}
+
+async function finishImport(sessionId, clear) {
+  const result = await runImportTransaction(
+    [IMPORT_META_STORE, IMPORT_STORE, HISTORY_STORE],
+    async (transaction) => {
+      const store = transaction.objectStore(IMPORT_META_STORE);
+      const meta = await requestToPromise(store.get(sessionId));
       if (!meta) throw new Error("Import session not found");
-      if (meta.state === "committed") {
-        const activeRequest = metaStore.get(ACTIVE_GENERATION_ID);
-        activeRequest.onsuccess = () => {
-          activeGenerationAfterCommit = activeRequest.result?.generation || null;
-        };
-        return;
-      }
+      if (meta.state === "committed") return { summary: meta.summary };
       if (meta.state !== "active") throw new Error("Import session is not active");
       if (meta.expectedRecords !== null && meta.receivedRecords !== meta.expectedRecords) {
         throw new Error(`Import record count mismatch: expected ${meta.expectedRecords}, received ${meta.receivedRecords}`);
       }
-      const activeRequest = metaStore.get(ACTIVE_GENERATION_ID);
-      activeRequest.onsuccess = () => {
-        previousGeneration = activeRequest.result?.generation || null;
-        activeGenerationAfterCommit = sessionId;
-        committedNow = true;
-        const now = Date.now();
-        meta.state = "committed";
-        meta.updatedAtMs = now;
-        metaStore.put(meta);
-        if (previousGeneration && previousGeneration !== sessionId) {
-          const previousRequest = metaStore.get(previousGeneration);
-          previousRequest.onsuccess = () => {
-            const previous = previousRequest.result;
-            if (!previous || previous.sessionId === sessionId) return;
-            previous.retiredAtMs = now;
-            metaStore.put(previous);
-          };
-        }
-        const legacyRetiredAtMs = activeRequest.result?.legacyRetiredAtMs
-          || (!previousGeneration ? now : null);
-        metaStore.put(revisedActivePointer({
-          ...(activeRequest.result || {}),
-          ...(legacyRetiredAtMs ? { legacyRetiredAtMs } : {}),
-        }, sessionId, now));
+      const active = await requestToPromise(store.get(ACTIVE_GENERATION_ID));
+      const generation = active?.generation || null;
+      const current = generation ? await requestToPromise(store.get(generation)) : null;
+      if (generation && !current) throw new Error("Missing active history metadata");
+      const now = Date.now();
+      const committed = {
+        sessionId, state: "committed", updatedAtMs: now,
+        receivedRecords: meta.receivedRecords, receivedBytes: meta.receivedBytes,
+        expectedRecords: meta.expectedRecords,
       };
-    } catch (error) {
-      fail(error);
-    }
-  };
 
-  try {
-    await done;
-  } catch (error) {
-    throw operationError || error;
-  }
-  activeGenerationCache = activeGenerationAfterCommit;
+      // Promote the staged rows directly only for an empty destination or explicit clear.
+      const canPromote = !meta.paged && meta.receivedRecords > 0 && !current?.receivedRecords;
+      const live = transaction.objectStore(generation ? IMPORT_STORE : HISTORY_STORE);
+      const range = generation ? generationRange(generation) : undefined;
+      const empty = canPromote && !(await requestToPromise(live.getAllKeys(range, 1))).length;
+      if (clear || empty) {
+        if (current) store.put({ ...current, retiredAtMs: now });
+        committed.summary = { added: meta.receivedRecords, skipped: 0 };
+        store.put(committed);
+        const pointer = revisedActivePointer(active, sessionId, now);
+        if (!generation) pointer.legacyRetiredAtMs = now;
+        store.put(pointer);
+        return { generation: sessionId, retired: true, summary: committed.summary };
+      }
+
+      const { added, bytes } = await mergeStagedHistory(transaction, meta, generation);
+      const summary = { added, skipped: meta.receivedRecords - added };
+      store.put({ ...committed, summary, receipt: true, retiredAtMs: now });
+      if (!added) return { summary };
+      if (current) {
+        current.receivedRecords += added;
+        current.receivedBytes += bytes;
+        current.updatedAtMs = now;
+        store.put(current);
+      }
+      store.put(revisedActivePointer(active, generation, now));
+      return { generation, retired: false, summary };
+    }
+  );
+  if (result.generation === undefined) return result.summary;
+  activeGenerationCache = result.generation;
   legacyPawchiveCache = { generation: undefined, hasLegacy: true };
-  if (!committedNow) return true;
   await safeIncrementStorageVersion();
-  if (previousGeneration !== sessionId) {
-    const cleanupTimer = setTimeout(() => {
+  if (result.retired) {
+    const timer = setTimeout(() => {
       cleanupHistoryStorage().catch((error) =>
         console.warn("[Background] history generation cleanup failed", error)
       );
     }, RETIRED_GENERATION_TTL_MS);
-    if (cleanupTimer && typeof cleanupTimer.unref === "function") cleanupTimer.unref();
+    timer.unref?.();
   }
-  return true;
+  return result.summary;
+}
+
+export async function commitImportSession(sessionId) {
+  return finishImport(normalizedImportSessionId(sessionId), false);
 }
 
 export async function cleanupHistoryStorage(now = Date.now()) {
@@ -713,8 +791,9 @@ export async function getImportSessionStatus(sessionId) {
   if (!meta) return { state: "missing", receivedRecords: 0, expectedRecords: null };
   return {
     state: meta.state,
-    receivedRecords: meta.receivedRecords,
+    receivedRecords: meta.summary ? meta.summary.added + meta.summary.skipped : meta.receivedRecords,
     expectedRecords: meta.expectedRecords,
+    ...(meta.summary && { summary: meta.summary }),
   };
 }
 
@@ -1071,7 +1150,7 @@ function normalizeExportKey(afterKey) {
     throw new Error("Invalid history export cursor");
   }
   return [
-    normalizeSource(afterKey[0], true),
+    afterKey[0] === "pawchive" ? "pawchive" : normalizeSource(afterKey[0], true),
     normalizedIdentity(afterKey[1], "service", true),
     normalizedIdentity(afterKey[2], "userId", true),
     normalizedIdentity(afterKey[3], "postId", true),
@@ -1119,139 +1198,37 @@ export async function getHistoryExportPage(
   const generation = generationToken || null;
   const storeName = generation ? IMPORT_STORE : HISTORY_STORE;
   const transaction = db.transaction([IMPORT_META_STORE, storeName], "readonly");
-  const metaStore = transaction.objectStore(IMPORT_META_STORE);
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    const fail = (error) => {
-      if (settled) return;
-      settled = true;
-      reject(error);
-    };
-    transaction.onerror = () => {
-      fail(transaction.error || new Error("History export transaction failed"));
-    };
-    transaction.onabort = () => {
-      fail(transaction.error || new Error("History export transaction aborted"));
-    };
+  const active = await requestToPromise(
+    transaction.objectStore(IMPORT_META_STORE).get(ACTIVE_GENERATION_ID)
+  );
+  if ((active?.generation || null) !== generation || (active?.revision || null) !== revisionToken) {
+    throw new Error("History changed during export; retry the export");
+  }
 
-    const activeRequest = metaStore.get(ACTIVE_GENERATION_ID);
-    activeRequest.onerror = () => {
-      fail(activeRequest.error || new Error("Failed to read history export revision"));
-    };
-    activeRequest.onsuccess = () => {
-      try {
-        const active = activeRequest.result;
-        const activeGeneration = active?.generation || null;
-        const activeRevision = active?.revision || null;
-        if (activeGeneration !== generation || activeRevision !== revisionToken) {
-          const error = new Error("History changed during export; retry the export");
-          fail(error);
-          try {
-            transaction.abort();
-          } catch (_) {
-            /* The readonly transaction may already be aborting. */
-          }
-          return;
-        }
-
-        const store = transaction.objectStore(storeName);
-        if (typeof store.openCursor !== "function") {
-          const request = generation
-            ? store.getAll(generationRange(generation))
-            : store.getAll();
-          request.onerror = () => {
-            fail(request.error || new Error("Failed to page history export"));
-          };
-          request.onsuccess = () => {
-            try {
-              const raw = Array.isArray(request.result) ? request.result : [];
-              const all = generation ? raw.map(stripGeneration) : raw;
-              const sorted = all.sort((a, b) => compareCompoundKeys(
-                [a.source, a.service, a.userId, a.postId],
-                [b.source, b.service, b.userId, b.postId]
-              ));
-              const candidates = normalizedAfterKey
-                ? sorted.filter((record) => compareCompoundKeys(
-                    [record.source, record.service, record.userId, record.postId],
-                    normalizedAfterKey
-                  ) > 0)
-                : sorted;
-              const records = [];
-              let bytes = 2;
-              for (const record of candidates) {
-                const recordBytes = estimateRecordBytes(record);
-                if (records.length > 0 && bytes + recordBytes > byteLimit) break;
-                records.push(record);
-                bytes += recordBytes;
-              }
-              const nextKey = records.length
-                ? [records.at(-1).source, records.at(-1).service,
-                    records.at(-1).userId, records.at(-1).postId]
-                : normalizedAfterKey;
-              if (settled) return;
-              settled = true;
-              resolve({
-                records,
-                nextKey,
-                done: records.length >= candidates.length,
-                generation,
-                revision: revisionToken,
-              });
-            } catch (error) {
-              fail(error);
-            }
-          };
-          return;
-        }
-
-        const range = generation
-          ? IDBKeyRange.bound(
-              normalizedAfterKey ? [generation, ...normalizedAfterKey] : [generation],
-              [generation, []],
-              !!normalizedAfterKey,
-              false
-            )
-          : (normalizedAfterKey
-              ? IDBKeyRange.lowerBound(normalizedAfterKey, true)
-              : undefined);
-        const request = store.openCursor(range);
-        const records = [];
-        let bytes = 2;
-        let nextKey = normalizedAfterKey;
-        const finish = (done) => {
-          if (settled) return;
-          settled = true;
-          resolve({ records, nextKey, done, generation, revision: revisionToken });
-        };
-        request.onerror = () => {
-          fail(request.error || new Error("Failed to page history export"));
-        };
-        request.onsuccess = () => {
-          try {
-            const cursor = request.result;
-            if (!cursor) {
-              finish(true);
-              return;
-            }
-            const record = generation ? stripGeneration(cursor.value) : cursor.value;
-            const recordBytes = estimateRecordBytes(record);
-            if (records.length > 0 && bytes + recordBytes > byteLimit) {
-              finish(false);
-              return;
-            }
-            records.push(record);
-            nextKey = generation ? cursor.primaryKey.slice(1) : cursor.primaryKey;
-            bytes += recordBytes;
-            cursor.continue();
-          } catch (error) {
-            fail(error);
-          }
-        };
-      } catch (error) {
-        fail(error);
+  const store = transaction.objectStore(storeName);
+  const records = [];
+  let bytes = 2;
+  let nextKey = normalizedAfterKey;
+  while (true) {
+    const range = generation
+      ? IDBKeyRange.bound(nextKey ? [generation, ...nextKey] : [generation, ""], [generation, []], !!nextKey)
+      : (nextKey ? IDBKeyRange.lowerBound(nextKey, true) : undefined);
+    const count = Math.min(HISTORY_PAGE_SIZE, 1 + Math.floor((byteLimit - bytes) / 256));
+    const page = await requestToPromise(store.getAll(range, count));
+    for (const row of page) {
+      const record = generation ? stripGeneration(row) : row;
+      const recordBytes = estimateRecordBytes(record);
+      if (records.length && bytes + recordBytes > byteLimit) {
+        return { records, nextKey, done: false, generation, revision: revisionToken };
       }
-    };
-  });
+      records.push(record);
+      nextKey = recordKey(record);
+      bytes += recordBytes;
+    }
+    if (page.length < count) {
+      return { records, nextKey, done: true, generation, revision: revisionToken };
+    }
+  }
 }
 
 export async function importDB(jsonString) {
@@ -1285,8 +1262,7 @@ export async function importDB(jsonString) {
     for (let offset = 0, sequence = 0; offset < parsed.records.length; offset += 5000, sequence++) {
       await appendImportChunk(sessionId, parsed.records.slice(offset, offset + 5000), { sequence });
     }
-    await commitImportSession(sessionId);
-    return true;
+    return await commitImportSession(sessionId);
   } catch (error) {
     await abortImportSession(sessionId).catch(() => {});
     throw error;
@@ -1294,7 +1270,15 @@ export async function importDB(jsonString) {
 }
 
 export async function clearDB() {
-  await replaceAllHistoryRecords([]);
+  const sessionId = await beginImportSession({
+    schemaVersion: HISTORY_SCHEMA_VERSION, exportedAt: new Date().toISOString(), expectedRecords: 0,
+  });
+  try {
+    await finishImport(sessionId, true);
+  } catch (error) {
+    await abortImportSession(sessionId).catch(() => {});
+    throw error;
+  }
 }
 
 export async function cleanupLegacyHistoryMetadata() {

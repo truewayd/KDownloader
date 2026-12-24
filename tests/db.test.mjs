@@ -55,6 +55,10 @@ class FakeRequest {
 }
 
 class FakeKeyRange {
+  static lowerBound(value, open = false) {
+    return new FakeKeyRange(value, undefined, open, false);
+  }
+
   static only(value) {
     return new FakeKeyRange(value, value, false, false);
   }
@@ -71,12 +75,21 @@ class FakeKeyRange {
   }
 
   includes(value) {
-    const serialized = keyToken(value);
-    const lower = keyToken(this.lower);
-    const upper = keyToken(this.upper);
-    return (this.lowerOpen ? serialized > lower : serialized >= lower)
-      && (this.upperOpen ? serialized < upper : serialized <= upper);
+    const lower = compareKeys(value, this.lower);
+    const upper = this.upper === undefined ? -1 : compareKeys(value, this.upper);
+    return (this.lowerOpen ? lower > 0 : lower >= 0)
+      && (this.upperOpen ? upper < 0 : upper <= 0);
   }
+}
+
+function compareKeys(a, b) {
+  if (Array.isArray(a) !== Array.isArray(b)) return Array.isArray(a) ? 1 : -1;
+  if (!Array.isArray(a)) return a === b ? 0 : a < b ? -1 : 1;
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    const order = compareKeys(a[i], b[i]);
+    if (order) return order;
+  }
+  return a.length - b.length;
 }
 
 function matchesQuery(value, query) {
@@ -197,7 +210,7 @@ class FakeObjectStore {
     return this.transaction.request(() => {
       const key = explicitKey ?? keyFromPath(value, this.store.keyPath);
       const token = keyToken(key);
-      if (this.store.records.has(token)) throw new Error("ConstraintError");
+      if (this.store.records.has(token)) throw new DOMException("Duplicate key", "ConstraintError");
       this.store.records.set(token, clone(value));
       return clone(key);
     });
@@ -207,10 +220,22 @@ class FakeObjectStore {
     return this.transaction.request(() => clone(this.store.records.get(keyToken(key))));
   }
 
-  getAll(query) {
-    return this.transaction.request(() => Array.from(this.store.records.entries())
-      .filter(([token]) => matchesQuery(JSON.parse(token), query))
-      .map(([, value]) => clone(value)));
+  keys(query, count) {
+    return Array.from(this.store.records.keys(), (token) => JSON.parse(token))
+      .filter((key) => matchesQuery(key, query)).sort(compareKeys).slice(0, count);
+  }
+
+  getKey(query) {
+    return this.transaction.request(() => this.keys(query, 1)[0]);
+  }
+
+  getAllKeys(query, count) {
+    return this.transaction.request(() => this.keys(query, count));
+  }
+
+  getAll(query, count) {
+    return this.transaction.request(() => this.keys(query, count)
+      .map((key) => clone(this.store.records.get(keyToken(key)))));
   }
 
   count(query) {
@@ -445,7 +470,7 @@ test("downloaded status distinguishes partial from terminal records", async () =
 
 test("shared history reads retain complete records stored under the legacy Pawchive label", async () => {
   const db = await loadDBModule();
-  await db.importDB(importPayload([]));
+  await db.clearDB();
 
   const database = globalThis.indexedDB.databases.get("kdownloaderHistory");
   const metaRecords = database.stores.get("importSessions").records;
@@ -496,6 +521,9 @@ test("shared history reads retain complete records stored under the legacy Pawch
   }]), {
     '["default","patreon","creator-1","legacy-paw-complete"]': "complete",
   });
+  const summary = await db.importDB(importPayload([{ ...legacyRecord, source: "default" }]));
+  assert.deepEqual(summary, { added: 0, skipped: 1 });
+  assert.deepEqual(JSON.parse(await db.exportDB()).records, [legacyRecord]);
 });
 
 test("markDownloaded upserts one compound key and preserves record fields", async () => {
@@ -561,7 +589,7 @@ test("export and import round-trip every JSON record field", async () => {
   assert.deepEqual(sortedRecords(secondExport.records), sortedRecords(records));
 });
 
-test("chunked import keeps current history visible until commit replaces it", async () => {
+test("chunked import merges with legacy history including downloads during staging", async () => {
   const db = await loadDBModule();
   const existing = record({ postId: "existing" });
   const incoming = [
@@ -588,14 +616,89 @@ test("chunked import keeps current history visible until commit replaces it", as
   assert.deepEqual(exported.records, [existing]);
 
   await db.appendImportChunk(sessionId, incoming.slice(1));
+  const concurrent = record({ postId: "during-import" });
+  await db.markDownloaded(concurrent);
   await db.commitImportSession(sessionId);
   assert.equal((await db.getImportSessionStatus(sessionId)).state, "committed");
 
   exported = JSON.parse(await db.exportDB());
-  assert.deepEqual(sortedRecords(exported.records), sortedRecords(incoming));
-  assert.equal(await db.checkDownloaded("patreon", "creator-1", "existing", "default"), false);
+  assert.deepEqual(sortedRecords(exported.records), sortedRecords([existing, concurrent, ...incoming]));
+  assert.equal((await db.getHistoryStats()).records, 4);
+  assert.equal(await db.checkDownloaded("patreon", "creator-1", "existing", "default"), true);
   assert.equal(await db.checkDownloaded("onlyfans", "creator-2", "incoming-2", "coomerfans"), false);
   assert.equal(await db.checkDownloaded("patreon", "creator-1", "incoming-1", "default"), true);
+});
+
+test("empty and repeated imports preserve local records, stats and export revision", async () => {
+  const db = await loadDBModule();
+  const local = record();
+  assert.deepEqual(await db.importDB(importPayload([local])), { added: 1, skipped: 0 });
+  const stats = await db.getHistoryStats();
+  const snapshot = await db.beginHistoryExport();
+  const incoming = record({
+    source: "pawchive", status: "partial", successCount: 1, failedCount: 2,
+    updatedAt: "2026-12-01T00:00:00.000Z",
+  });
+  for (let i = 0; i < 10; i++) {
+    assert.deepEqual(await db.importDB(importPayload([incoming])), { added: 0, skipped: 1 });
+  }
+  assert.deepEqual(await db.importDB(importPayload([])), { added: 0, skipped: 0 });
+  assert.deepEqual(await db.getHistoryStats(), stats);
+  const page = await db.getHistoryExportPage(null, 65536, snapshot.generation, snapshot.revision);
+  assert.deepEqual(page.records, [local]);
+});
+
+test("an out-of-order import retains intervening writes and returns stable counts on retry", async () => {
+  const db = await loadDBModule();
+  const local = record();
+  await db.importDB(importPayload([local]));
+  const sessionId = await db.beginImportSession(importEnvelope({ expectedRecords: 3 }));
+  const incoming = record({ postId: "z" });
+  const other = record({ source: "coomerfans" });
+  await db.appendImportChunk(sessionId, [incoming]);
+  await db.appendImportChunk(sessionId, [other, local]);
+  const concurrent = { ...incoming, totalCount: 4, successCount: 4 };
+  await db.markDownloaded(concurrent);
+  const result = { added: 1, skipped: 2 };
+  assert.deepEqual(await db.commitImportSession(sessionId), result);
+  assert.deepEqual(await db.commitImportSession(sessionId), result);
+  assert.deepEqual((await db.getImportSessionStatus(sessionId)).summary, result);
+  assert.deepEqual(JSON.parse(await db.exportDB()).records, [other, local, concurrent]);
+  assert.equal((await db.getHistoryStats()).records, 3);
+});
+
+test("sparse and multi-page imports count only new identities and reclaim staging", async () => {
+  const db = await loadDBModule();
+  const rows = Array.from({ length: 1100 }, (_, i) => record({ postId: String(i).padStart(5, "0") }));
+  const initial = rows.slice(0, 600);
+  await db.importDB(importPayload(initial));
+  const first = await db.beginHistoryExport();
+  const before = await db.getHistoryStats();
+  assert.deepEqual(await db.importDB(importPayload([rows[0], rows[1099]])), { added: 1, skipped: 1 });
+  const session = await db.beginImportSession(importEnvelope({ expectedRecords: rows.length }));
+  await db.appendImportChunk(session, rows.slice(0, 800));
+  await db.appendImportChunk(session, rows.slice(800));
+  assert.deepEqual(await db.commitImportSession(session), { added: 499, skipped: 601 });
+  assert.deepEqual(await db.getHistoryStats(), {
+    records: 1100, bytes: 2 + (before.bytes - 2) / 600 * 1100,
+  });
+  assert.equal((await db.getImportSessionStatus(first.generation)).receivedRecords, 600);
+  const database = globalThis.indexedDB.databases.get(db.HISTORY_DB_INFO.name);
+  assert.equal(database.stores.get("importRecords").records.size, 1100);
+  assert.deepEqual(JSON.parse(await db.exportDB(1024 * 1024)).records, rows);
+});
+
+test("an import staged against an empty database merges after another import commits", async () => {
+  const db = await loadDBModule();
+  const session = await db.beginImportSession(importEnvelope({ expectedRecords: 2 }));
+  const other = record({ postId: "second" });
+  await db.appendImportChunk(session, [record(), other]);
+  await db.importDB(importPayload([record()]));
+  assert.deepEqual(await db.commitImportSession(session), { added: 1, skipped: 1 });
+  assert.deepEqual(JSON.parse(await db.exportDB()).records, [record(), other]);
+  await db.clearDB();
+  await db.commitImportSession(session);
+  assert.deepEqual(JSON.parse(await db.exportDB()).records, []);
 });
 
 test("history import sessions are globally bounded until cleanup reclaims them", async () => {
@@ -804,7 +907,7 @@ test("paginated export returns every record without one oversized response", asy
   assert.deepEqual(sortedRecords(exported), sortedRecords(records));
 });
 
-test("export pages abort when a later import commit replaces the generation", async () => {
+test("export pages abort when an import adds new records in the same generation", async () => {
   const db = await loadDBModule();
   const firstGeneration = Array.from({ length: 500 }, (_, index) => record({
     postId: `first-${String(index).padStart(4, "0")}-${"x".repeat(120)}`,
@@ -819,8 +922,9 @@ test("export pages abort when a later import commit replaces the generation", as
   );
   assert.equal(firstPage.done, false);
 
-  const replacement = [record({ postId: "replacement" })];
-  await db.importDB(importPayload(replacement));
+  const incoming = [record({ postId: "new" })];
+  await db.importDB(importPayload(incoming));
+  assert.equal((await db.beginHistoryExport()).generation, exportSession.generation);
 
   await assert.rejects(
     db.getHistoryExportPage(
@@ -831,7 +935,7 @@ test("export pages abort when a later import commit replaces the generation", as
     ),
     /History changed during export/
   );
-  assert.deepEqual(JSON.parse(await db.exportDB()).records, replacement);
+  assert.deepEqual(JSON.parse(await db.exportDB()).records, [...firstGeneration, ...incoming]);
 });
 
 test("export revision detects legacy and active-generation history writes", async () => {
@@ -879,6 +983,7 @@ test("export revision detects legacy and active-generation history writes", asyn
     /History changed during export/
   );
 
+  await db.clearDB();
   await db.importDB(importPayload(records));
   exportSession = await db.beginHistoryExport();
   firstPage = await db.getHistoryExportPage(
@@ -948,6 +1053,7 @@ test("marks after generation commit remain visible in the active generation", as
 test("history cleanup reclaims retired generations and the legacy store", async () => {
   const db = await loadDBModule();
   await db.markDownloaded(record({ postId: "legacy" }));
+  await db.clearDB();
 
   const first = await db.beginImportSession(importEnvelope({ expectedRecords: 1 }));
   await db.appendImportChunk(first, [record({ postId: "first" })]);
@@ -958,14 +1064,14 @@ test("history cleanup reclaims retired generations and the legacy store", async 
   await db.commitImportSession(second);
 
   const result = await db.cleanupHistoryStorage(Date.now() + 61 * 60 * 1000);
-  assert.deepEqual(result, { removedSessions: 1 });
-  assert.equal((await db.getImportSessionStatus(first)).state, "missing");
-  assert.deepEqual(JSON.parse(await db.exportDB()).records, [record({ postId: "second" })]);
+  assert.deepEqual(result, { removedSessions: 2 });
+  assert.equal((await db.getImportSessionStatus(second)).state, "missing");
+  assert.deepEqual(JSON.parse(await db.exportDB()).records, [record({ postId: "first" }), record({ postId: "second" })]);
 
   const database = globalThis.indexedDB.databases.get(db.HISTORY_DB_INFO.name);
   assert.equal(database.stores.get("records").records.size, 0);
   assert.equal(
-    [...database.stores.get("importRecords").records.values()].every((item) => item.sessionId === second),
+    [...database.stores.get("importRecords").records.values()].every((item) => item.sessionId === first),
     true
   );
 });
@@ -975,6 +1081,7 @@ test("retrying a retired commit cannot switch the active generation cache", asyn
   const first = await db.beginImportSession(importEnvelope({ expectedRecords: 1 }));
   await db.appendImportChunk(first, [record({ postId: "first" })]);
   await db.commitImportSession(first);
+  await db.clearDB();
 
   const second = await db.beginImportSession(importEnvelope({ expectedRecords: 1 }));
   await db.appendImportChunk(second, [record({ postId: "second" })]);
