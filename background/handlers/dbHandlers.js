@@ -134,7 +134,7 @@ export function createDbHandlers() {
 
     "db.import.commit": ({ message, sender, sendResponse }) => {
       requireExtensionPage(sender, "History import");
-      return respondWith(sendResponse, commitImportSession(message.sessionId), () => ({}));
+      return respondWith(sendResponse, commitImportSession(message.sessionId), (summary) => ({ summary }));
     },
 
     "db.import.abort": ({ message, sender, sendResponse }) => {

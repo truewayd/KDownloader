@@ -323,8 +323,12 @@
   "gistUploaded": {
     "message": "已上传到 Gist"
   },
-  "gistDownloaded": {
-    "message": "已从 Gist 下载"
+  "historyMerged": {
+    "message": "历史记录已合并，新增 $ADDED$ 条，跳过重复 $SKIPPED$ 条",
+    "placeholders": {
+      "added": { "content": "$1" },
+      "skipped": { "content": "$2" }
+    }
   },
   "settingsSaved": {
     "message": "设置已保存"
@@ -673,6 +677,6 @@
   "autoResolveUnavailable": { "message": "当前后端不支持自动解析、没有启用网盘模块，或暂时无法连接。" },
   "autoResolveTextSection": { "message": "已交由后端自动解析（不代表文件已下载完成）" },
   "historyImportFinalizing": {
-    "message": "正在完成历史记录导入…"
+    "message": "正在与本地历史记录合并…"
   }
 }

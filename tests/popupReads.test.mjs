@@ -4,6 +4,22 @@ import test from "node:test";
 import vm from "node:vm";
 
 const source = readFileSync(new URL("../popup/popup.js", import.meta.url), "utf8");
+
+test("history merge reports counts and only refreshes changed history", async () => {
+  const events = [];
+  const context = vm.createContext({
+    statsRefreshTimer: 0, clearTimeout,
+    loadStats: async () => events.push("stats"),
+    notifyContentUpdate: () => events.push("refresh"),
+    showSuccess: (text) => events.push(text),
+    t: (key, values) => [key, ...values].join(" "),
+  });
+  vm.runInContext(source.match(/async function showImportResult\([^]*?\n\}/)[0], context);
+  await context.showImportResult({ added: 0, skipped: 12 });
+  await context.showImportResult({ added: 5, skipped: 7 });
+  assert.deepEqual(events, ["historyMerged 0 12", "stats", "refresh", "historyMerged 5 7"]);
+});
+
 function panel() {
   const classes = new Set();
   return { classes, classList: {

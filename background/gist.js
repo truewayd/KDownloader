@@ -126,6 +126,6 @@ export async function gistDownload() {
   }
 
   // Import content into DB
-  await importDB(fileContent);
-  return { gistId };
+  const summary = await importDB(fileContent);
+  return { gistId, summary };
 }

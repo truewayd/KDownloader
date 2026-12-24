@@ -38,6 +38,28 @@ test('Gist upload rejects oversized history before materializing or fetching it'
   assert.equal(globalThis.__gistFetchCalls, 0);
 });
 
+test('Gist downloads return the history merge counts', async (t) => {
+  const json = JSON.stringify({ schemaVersion: 2, records: [] });
+  const config = asModuleUrl(`export async function saveGistConfig() {}
+  export async function loadGistConfig() {
+    return { token: 'test', gistId: 'backup' };
+  }`);
+  const database = asModuleUrl(`
+    export async function getHistoryStats() {}
+    export async function exportDB() {}
+    export async function importDB(text) {
+      if (text !== ${JSON.stringify(json)}) throw new Error('Unexpected Gist payload');
+      return { added: 0, skipped: 0 };
+    }`);
+  const module = await import(asModuleUrl(source.replace(configUrl, config).replace(dbUrl, database)));
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    files: { 'kemono_history.json': { content: json } },
+  }));
+  assert.deepEqual(await module.gistDownload(), {
+    gistId: 'backup', summary: { added: 0, skipped: 0 },
+  });
+});
+
 let harnessSequence = 0;
 async function uploadHarness(t, route) {
   const data = { local: {}, sync: {} };

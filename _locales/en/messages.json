@@ -323,8 +323,12 @@
   "gistUploaded": {
     "message": "Uploaded to Gist"
   },
-  "gistDownloaded": {
-    "message": "Downloaded from Gist"
+  "historyMerged": {
+    "message": "History merged. Added $ADDED$, skipped $SKIPPED$.",
+    "placeholders": {
+      "added": { "content": "$1" },
+      "skipped": { "content": "$2" }
+    }
   },
   "settingsSaved": {
     "message": "Settings saved"
@@ -673,6 +677,6 @@
   "autoResolveUnavailable": { "message": "This backend does not support automatic link resolution, has no enabled cloud modules, or is unavailable." },
   "autoResolveTextSection": { "message": "Sent to backend for automatic resolution (not a download completion guarantee)" },
   "historyImportFinalizing": {
-    "message": "Finalizing history import..."
+    "message": "Merging with local history..."
   }
 }

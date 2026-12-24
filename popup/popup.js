@@ -195,7 +195,7 @@ async function loadStats() {
             ? `${(bytes / (1024 * 1024)).toFixed(2)} MB`
             : `${(bytes / 1024).toFixed(2)} KB`;
         const recordCount = (loadStats._formatter ||= new Intl.NumberFormat()).format(records);
-        storageUsed.textContent = `${size} · ${recordCount}`;
+        storageUsed.textContent = !bytes && records ? recordCount : `${size} · ${recordCount}`;
         const tooltip = `${t("historyTitle")}: ${recordCount}`;
         if (storageUsed.dataset) storageUsed.dataset.tooltip = tooltip;
         else storageUsed.title = tooltip;
@@ -319,6 +319,18 @@ async function exportData() {
     }
 }
 
+async function showImportResult(summary) {
+    if (summary?.added !== 0) {
+        clearTimeout(statsRefreshTimer);
+        statsRefreshTimer = 0;
+        await loadStats();
+        notifyContentUpdate();
+    }
+    showSuccess(summary
+        ? t("historyMerged", [String(summary.added), String(summary.skipped)])
+        : t("historyImported"));
+}
+
 async function importData(file) {
     let sessionId = null;
     try {
@@ -393,16 +405,18 @@ async function importData(file) {
 
             for (let i = startIndex; i < index; i++) parsed.records[i] = null;
             sequence++;
-            updateLoading(t("historyImportProgress", [index, parsed.records.length]));
+            updateLoading(t("historyImportProgress", [String(index), String(parsed.records.length)]));
         }
 
         updateLoading(t("historyImportFinalizing"));
+        let summary;
         try {
-            await safeSendMessage(
+            const response = await safeSendMessage(
                 { action: "db.import.commit", sessionId },
                 120000,
                 { retries: 0, retryDelay: 0 }
             );
+            summary = response.summary;
         } catch (commitError) {
             const statusResponse = await safeSendMessage(
                 { action: "db.import.status", sessionId },
@@ -410,11 +424,10 @@ async function importData(file) {
                 { retries: 2, retryDelay: 500 }
             );
             if (statusResponse.status?.state !== "committed") throw commitError;
+            summary = statusResponse.status.summary;
         }
         sessionId = null;
-        await loadStats();
-        notifyContentUpdate();
-        showSuccess(t("historyImported"));
+        await showImportResult(summary);
     } catch (err) {
         if (sessionId) {
             safeSendMessage(
@@ -510,10 +523,8 @@ async function uploadToGist() {
 async function downloadFromGist() {
     try {
         beginLoading();
-        await safeSendMessage({ action: "gist.download" }, 12000, { retries: 0, retryDelay: 0 });
-        await loadStats();
-        notifyContentUpdate();
-        showSuccess(t("gistDownloaded"));
+        const response = await safeSendMessage({ action: "gist.download" }, 120000, { retries: 0, retryDelay: 0 });
+        await showImportResult(response.result?.summary);
     } catch (err) {
         showError(`Download failed: ${err.message}`);
     } finally {
