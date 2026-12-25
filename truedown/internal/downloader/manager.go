@@ -2110,17 +2110,20 @@ func (m *Manager) removeTasks(ids []int64, allowActive bool) TaskOperationResult
 	m.mu.RUnlock()
 
 	partialPaths := make(map[int64]string)
+	cleanupModes := make(map[int64]cleanupMode)
 	retirementGIDs := make(map[int64][]string)
 	var partialPathsMu sync.Mutex
 	errorsByID := runRPCOperations(targets, 8, func(target rpcTarget) error {
-		path, partial, retirement, err := m.stopRemovalWriters(target.task, active[target.id])
+		inspect := active[target.id] || (allowActive && target.task.Status == StatusError && m.canCheckResumeMap(target.task))
+		path, mode, retirement, err := m.stopRemovalWriters(target.task, inspect)
 		if err != nil {
 			return err
 		}
 		partialPathsMu.Lock()
 		retirementGIDs[target.id] = retirement
-		if partial {
+		if mode != keepOutput {
 			partialPaths[target.id] = path
+			cleanupModes[target.id] = mode
 		}
 		partialPathsMu.Unlock()
 		return nil
@@ -2139,7 +2142,7 @@ func (m *Manager) removeTasks(ids []int64, allowActive bool) TaskOperationResult
 		if !shouldRemove || isMediaTask(target.task) {
 			return nil
 		}
-		return m.removeOwnedPartialFiles(target.task, path)
+		return m.cleanupOwnedOutput(target.task, path, cleanupModes[target.id])
 	})
 	for id, err := range cleanupErrors {
 		if err != nil {
@@ -4227,6 +4230,10 @@ func removePartialFiles(task *Task, ariaPath string) error {
 }
 
 func removePartialFilesChecked(task *Task, ariaPath string, check func(*os.Root) error) error {
+	return cleanupPartialFiles(task, ariaPath, check, removePartial)
+}
+
+func cleanupPartialFiles(task *Task, ariaPath string, check func(*os.Root) error, mode cleanupMode) error {
 	if task == nil {
 		return fmt.Errorf("missing task metadata for partial-file cleanup")
 	}
@@ -4267,7 +4274,7 @@ func removePartialFilesChecked(task *Task, ariaPath string, check func(*os.Root)
 			return err
 		}
 	}
-	return removePartialPair(root, relative)
+	return removePartialPair(root, relative, mode, task.TotalLength)
 }
 
 func waitForAriaStop(rpc ariaRPC, gid string) (ariaStatus, error) {

@@ -1,6 +1,7 @@
 package downloader
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -231,6 +232,55 @@ func TestCancelRetryRetiresPreviousGeneration(t *testing.T) {
 			}
 			if stored, err := m.store.LoadAll(); err != nil || len(stored) != 0 {
 				t.Fatalf("record remains: %v %v", stored, err)
+			}
+		})
+	}
+}
+
+func TestCancelRetryUsesOnlyOwnedIncompleteHTTPMap(t *testing.T) {
+	for _, test := range []struct {
+		name, old string
+		bitmap    byte
+		total     int64
+		remove    bool
+	}{
+		{"queued-before-admission", "error", 0x80, 2048, true},
+		{"result-evicted", "", 0x80, 2048, true},
+		{"completed-generation", "complete", 0x80, 2048, false},
+		{"all-pieces-complete", "error", 0xc0, 2048, false},
+		{"wrong-size", "error", 0x80, 4096, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			m, fake := transferTestManager(t)
+			task := transferTestTask(t, m, "retry.bin")
+			m.applyStatuses([]ariaStatus{{GID: task.GID, Status: "error", TotalLength: "2048"}})
+			if err := m.RequeueTask(task.ID); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(task.Folder, task.OutputName)
+			control := make([]byte, 39)
+			control[1], control[34] = 1, test.bitmap
+			binary.BigEndian.PutUint32(control[10:14], 1024)
+			binary.BigEndian.PutUint64(control[14:22], uint64(test.total))
+			binary.BigEndian.PutUint32(control[30:34], 1)
+			if err := os.WriteFile(path, make([]byte, 2048), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path+".aria2", control, 0600); err != nil {
+				t.Fatal(err)
+			}
+			states := map[string]string{}
+			if test.old != "" {
+				states[task.GID] = test.old
+			}
+			m.rpc = &generationRPC{fakeAriaRPC: fake, states: states}
+			if result := m.RemoveTasks([]int64{task.ID}); len(result.Succeeded) != 1 {
+				t.Fatalf("cancel failed: %+v", result)
+			}
+			for _, suffix := range []string{"", ".aria2"} {
+				if _, err := os.Lstat(path + suffix); test.remove && !os.IsNotExist(err) || !test.remove && err != nil {
+					t.Errorf("remove=%v for %s: %v", test.remove, path+suffix, err)
+				}
 			}
 		})
 	}

@@ -128,10 +128,13 @@ the new GID was never submitted or the task restarted in an error state. A
 completed engine generation preserves the output. Stop and retirement failures
 keep the durable task record so cancellation can be repeated safely.
 Complete/error results are retired last, preserving their evidence when another
-generation cannot be retired. Missing engine state is ambiguous (unsubmitted,
-completed and evicted, or engine restart), so cancellation stops remaining
-writers but keeps payload/control files. This includes a queued retry whose new
-GID has not been submitted. Retained files require explicit user review later.
+generation cannot be retired. Missing or failed results alone cannot authorize
+file deletion. For stable HTTP tasks with persisted resume or restart ownership,
+explicit cancellation can also use an incomplete piece bitmap from a validated
+`.aria2` map, including while a retry is still queued. Check the known total
+length and file identities first. Preserve files when the evidence is missing,
+inconsistent or complete. This fallback does not apply to native checkpoints,
+torrents, media tasks or module artifacts.
 
 Before destructive HTTP cleanup, physical directory and file identities are
 compared with other task outputs as well as lexical reservations. This protects

@@ -64,7 +64,10 @@ func openCleanupDirectoryWith(folder string, openChild func(*os.Root, string) (*
 	return root, nil
 }
 
-func removePartialPair(root *os.Root, name string) error {
+func removePartialPair(root *os.Root, name string, mode cleanupMode, total int64) error {
+	if mode != removePartial && mode != requireIncompleteMap {
+		return nil
+	}
 	names := []string{name, name + ".aria2"}
 	infos := make([]os.FileInfo, len(names))
 	for i, entry := range names {
@@ -79,6 +82,25 @@ func removePartialPair(root *os.Root, name string) error {
 			return fmt.Errorf("refuse to remove non-file partial download %q", entry)
 		}
 		infos[i] = info
+	}
+	if mode == requireIncompleteMap {
+		if infos[1] == nil {
+			return nil
+		}
+		file, err := root.Open(names[1])
+		if err != nil {
+			return err
+		}
+		opened, err := file.Stat()
+		if err != nil || !os.SameFile(infos[1], opened) {
+			file.Close()
+			return fmt.Errorf("resume map changed during cancellation")
+		}
+		_, incomplete := inspectResumeMap(file, total)
+		file.Close()
+		if !incomplete {
+			return nil
+		}
 	}
 	for i, info := range infos {
 		if info == nil {

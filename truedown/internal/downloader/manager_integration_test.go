@@ -1,6 +1,7 @@
 package downloader
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -100,6 +102,65 @@ func TestManagerAria2Lifecycle(t *testing.T) {
 		if _, err := os.Lstat(path); !os.IsNotExist(err) {
 			t.Fatalf("removed partial file %q remains: %v", path, err)
 		}
+	}
+}
+
+func TestCancelRetriedHTTPWithStableAria2(t *testing.T) {
+	if os.Getenv("TRUEDOWN_INTEGRATION") == "" || integrationManagerConfig().Aria2Next {
+		t.Skip("requires stable aria2 integration")
+	}
+	engine, err := integrationAria2Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, phase := range []string{"active", "failed"} {
+		t.Run(phase, func(t *testing.T) {
+			var retry atomic.Bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if phase == "active" && retry.Load() {
+					http.ServeContent(w, r, "retry.bin", time.Time{}, bytes.NewReader(make([]byte, 8388608)))
+					return
+				}
+				w.Header().Set("Content-Length", "8388608")
+				w.Write(make([]byte, 128*1024))
+			}))
+			defer server.Close()
+			root := t.TempDir()
+			m, err := NewManager(engine, filepath.Join(root, "downloads"), filepath.Join(root, "records.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer m.Stop()
+			if err = m.Start(); err != nil {
+				t.Fatal(err)
+			}
+			task, _, err := m.AddTask(server.URL+"/retry.bin", "retry.bin", "", nil, "", 0, Aria2Opts{MaxTries: 1, Connections: 1, MaxSpeedBps: 512 * 1024})
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitForStatus(t, m, task.ID, 10*time.Second, StatusError)
+			retry.Store(true)
+			if err = m.RequeueTask(task.ID); err != nil {
+				t.Fatal(err)
+			}
+			want := StatusError
+			if phase == "active" {
+				want = StatusDownloading
+			}
+			waitForStatus(t, m, task.ID, 10*time.Second, want)
+			path := filepath.Join(task.Folder, task.OutputName)
+			if _, err := os.Stat(path + ".aria2"); err != nil {
+				t.Fatal(err)
+			}
+			if result := m.RemoveTasks([]int64{task.ID}); len(result.Succeeded) != 1 {
+				t.Fatalf("cancel: %+v", result)
+			}
+			for _, suffix := range []string{"", ".aria2"} {
+				if _, err := os.Lstat(path + suffix); !os.IsNotExist(err) {
+					t.Errorf("residual %s: %v", path+suffix, err)
+				}
+			}
+		})
 	}
 }
 

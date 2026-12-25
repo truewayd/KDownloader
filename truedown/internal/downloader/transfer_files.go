@@ -132,6 +132,10 @@ func inspectHTTPOutput(task *Task) (bool, bool, error) {
 }
 
 func (m *Manager) removeOwnedPartialFiles(task *Task, path string) error {
+	return m.cleanupOwnedOutput(task, path, removePartial)
+}
+
+func (m *Manager) cleanupOwnedOutput(task *Task, path string, mode cleanupMode) error {
 	if task == nil {
 		return fmt.Errorf("missing task metadata for partial-file cleanup")
 	}
@@ -160,9 +164,9 @@ func (m *Manager) removeOwnedPartialFiles(task *Task, path string) error {
 	if _, _, err := inspectHTTPOutput(&inspection); err != nil {
 		return err
 	}
-	return removePartialFilesChecked(task, path, func(root *os.Root) error {
+	return cleanupPartialFiles(task, path, func(root *os.Root) error {
 		m.mu.RLock()
 		defer m.mu.RUnlock()
 		return m.checkPhysicalOutputOwnershipLocked(&inspection, root)
-	})
+	}, mode)
 }
