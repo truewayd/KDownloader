@@ -12,6 +12,25 @@ import (
 	"testing"
 )
 
+func TestPreviewAudioHeaders(t *testing.T) {
+	for _, test := range []struct {
+		mime string
+		data []byte
+		ok   bool
+	}{
+		{"audio/aac", []byte{0xff, 0xf1, 0x50, 0x80, 1, 0x1f, 0xfc, 0}, true},
+		{"audio/aac", []byte{0xff, 0xf1, 0x50, 0x80, 1, 0x1f, 0xfc}, false},
+		{"audio/mpeg", []byte{0xff, 0xfb, 0x90, 0x64}, true},
+		{"audio/mpeg", []byte{0xff, 0xfb, 0xfc, 0x64}, false},
+		{"audio/mp4", []byte("\x00\x00\x00\x10ftypM4A \x00\x00\x00\x00"), true},
+		{"audio/mp4", []byte("\x00\x00\x00\x20ftypM4A \x00\x00\x00\x00"), false},
+	} {
+		if previewAudioHeader(test.data, int64(len(test.data)), test.mime) != test.ok {
+			t.Errorf("unexpected %s signature result for %x", test.mime, test.data)
+		}
+	}
+}
+
 func TestPreviewChunksAreBoundedAndRejectChangedFiles(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -132,7 +151,7 @@ func TestPreviewRejectsActiveFormatsAndLinkedPaths(t *testing.T) {
 }
 
 func TestPreviewMIMESupportsSafeTextAndCommonOggTypes(t *testing.T) {
-	for _, name := range []string{"config.yaml", "config.toml", ".env", "theme.css", "types.ts", "clip.ogv", "sound.oga", "sound.aac", "sound.aiff"} {
+	for _, name := range []string{"photo.jfif", "photo.jpe", "animation.apng", "config.yaml", "config.toml", ".env", "theme.css", "types.ts", "clip.ogv", "sound.oga", "sound.aac", "sound.aiff"} {
 		if previewMIME(name) == "" {
 			t.Fatalf("preview MIME missing for %s", name)
 		}

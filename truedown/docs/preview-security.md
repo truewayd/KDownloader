@@ -1,6 +1,6 @@
 # Download preview security boundary
 
-Reviewed: 2026-10-02. Previewed bytes and filenames are untrusted, even for completed downloads.
+Reviewed: 2026-12-25. Previewed bytes and filenames are untrusted, even for completed downloads.
 
 ## Scope and threat model
 
@@ -15,8 +15,9 @@ boundary. Header checks reduce resource abuse; they do not prove arbitrary codec
 - The singleton `task-preview` has its own capability: event listen/unlisten only. It cannot enumerate
   other windows, read the clipboard, open settings or use filesystem/shell plugins.
 - The Rust dispatcher admits only preview state, current-file requests and its own frame/material
-  commands. The API role permits `GET /tasks/preview` and fixed file/directory/Windows chooser actions.
+  commands. The API role permits `GET /tasks/preview`, `GET /tasks/archive-preview` and fixed file/directory/Windows chooser actions.
   Every request must carry exactly one ID matching the currently open native preview target.
+  Discard replies after the preview closes or its native revision changes.
 - Only the packaged preview document may navigate. New windows, remote documents, `file:`, `data:`
   documents and blob navigation are rejected. Configuration plus page CSP excludes frames, objects,
   active downloads, forms, workers and external media/network resources. No downloaded content gets
@@ -31,11 +32,13 @@ boundary. Header checks reduce resource abuse; they do not prove arbitrary codec
   Unix walks components with descriptor-relative `openat`, `O_NOFOLLOW` and nonblocking final opens.
   Both readers reject hard links and non-regular files. No validate-then-follow-symlink fallback exists.
 - Two concurrent JSON reads maximum; each response contains at most 512 KiB before base64 encoding.
-  Images are limited to 64 MiB and text to 2 MiB. Audio/video use the native HTTP Range stream and
-  have no artificial file-size cap; metadata versions, held handles and before/after stat checks reject
-  ordinary changes. The first read hashes the full bounded file; the frontend verifies the assembled
-  SHA-256 before handing any content to a decoder. This is consistency checking, not an authenticity
-  signature. A process able to rewrite task files and metadata as the same user is not a trusted signer.
+  Images are limited to 64 MiB and text to 2 MiB. For both, the first read hashes the file and
+  the frontend verifies the SHA-256 of the assembled bytes before decoding.
+- Audio and video use the preview-only `tdmedia` scheme. The handler translates decoder ranges
+  to aligned private-pipe reads with a 12-second request deadline. Each block is bound to the open
+  task, window revision, file size and version. The core checks the signature and stats on every read.
+  No local path, HTTP credentials or public streaming endpoint is passed to the player.
+  Version checks detect ordinary changes and cannot authenticate the contents of an untrusted file.
 
 ## Rendering and resource limits
 
@@ -45,9 +48,8 @@ boundary. Header checks reduce resource abuse; they do not prove arbitrary codec
   Embedded/compressed BMP payloads and animated WebP are refused.
 - JPEG header inspection is limited to 1 MiB. RIFF/PNG chunk lengths and GIF subblocks must stay inside
   the bounded input; complex/truncated containers fail closed. These checks allocate no pixel buffers.
-- MP4/WebM and MP3/WAV/Ogg/FLAC/M4A use signature-checked, blob-backed media elements without
-  autoplay. Project-owned controls operate those elements only; no extra IPC/capability or network
-  access is granted. Decoder availability varies by OS. Unsupported codecs remain an ordinary preview error.
+- MP4/WebM and MP3/WAV/Ogg/FLAC/M4A/AAC/AIFF use signature-checked media elements without autoplay.
+  Decoder availability varies by OS. Unsupported codecs remain an ordinary preview error.
 - UTF-8 text, JSON, XML, CSV, Markdown, YAML, TOML, INI, dotenv, CSS, TypeScript and logs render via `textContent`, with no HTML or Markdown
   evaluation. HTML, SVG, PDF, AVIF, scripts, executables and unknown formats have no embedded viewer.
 - Images have no drag payload. Hiding, switching tasks or unloading aborts reads, pauses/unloads media,

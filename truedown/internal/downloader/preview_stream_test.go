@@ -43,6 +43,17 @@ func TestPreviewStreamSupportsLargeRangeReadsWithoutWholeFileHash(t *testing.T) 
 	m.mu.Lock()
 	m.setStatusLocked(m.tasks[task.ID], StatusDone)
 	m.mu.Unlock()
+	first, err := m.PreviewTask(task.ID, 0, "")
+	if err != nil || first.Size != size || first.SHA256 != "" {
+		t.Fatalf("media metadata: %d %v", first.Size, err)
+	}
+	last, err := m.PreviewTask(task.ID, size-PreviewChunkSize, first.Version)
+	if err != nil || last.Offset != size-PreviewChunkSize || last.Version != first.Version || len(last.Data) == 0 {
+		t.Fatalf("media seek: %d %v", last.Offset, err)
+	}
+	if _, err := m.PreviewTask(task.ID, size-PreviewChunkSize, ""); err == nil {
+		t.Fatal("unversioned media seek")
+	}
 	file, release, info, mime, err := m.OpenPreviewStream(task.ID, "")
 	if err != nil {
 		t.Fatal(err)

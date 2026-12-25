@@ -22,6 +22,35 @@ func previewDimensions(width, height int64) bool {
 }
 
 // Inspect headers/containers only; allocate no decoded pixel buffers in the core.
+// DetectContentType misses untagged MPEG audio, ADTS and M4A-only brands.
+func previewAudioHeader(header []byte, size int64, mime string) bool {
+	switch mime {
+	case "audio/flac":
+		return strings.HasPrefix(string(header), "fLaC")
+	case "audio/mp4":
+		if len(header) < 16 || string(header[4:12]) != "ftypM4A " {
+			return false
+		}
+		length := int64(binary.BigEndian.Uint32(header))
+		return length >= 16 && length%4 == 0 && length <= size
+	case "audio/aac":
+		if len(header) < 7 || header[0] != 0xff || header[1]&0xf6 != 0xf0 || header[2]>>2&15 > 12 {
+			return false
+		}
+		length := int64(header[3]&3)<<11 | int64(header[4])<<3 | int64(header[5]>>5)
+		headerSize := int64(7)
+		if header[1]&1 == 0 {
+			headerSize += 2
+		}
+		return length > headerSize && length <= size
+	case "audio/mpeg":
+		// Require Layer III and reject reserved version, bitrate and sample rate.
+		return len(header) >= 4 && header[0] == 0xff && header[1]&0xe6 == 0xe2 &&
+			header[1]&0x18 != 8 && header[2]>>4 != 0 && header[2]>>4 != 15 && header[2]&12 != 12
+	}
+	return false
+}
+
 func validatePreviewMedia(file *os.File, size int64, mime string) error {
 	if mime == "text/plain" {
 		return nil
@@ -31,10 +60,12 @@ func validatePreviewMedia(file *os.File, size int64, mime string) error {
 		return err
 	}
 	detected := http.DetectContentType(header)
-	if mime == "audio/flac" && strings.HasPrefix(string(header), "fLaC") {
+	if previewAudioHeader(header, size, mime) {
 		return nil
 	}
-	if !(detected == mime || mime == "audio/wav" && detected == "audio/wave" || mime == "audio/ogg" && (detected == "application/ogg" || detected == "video/ogg") || mime == "video/ogg" && detected == "application/ogg" || mime == "audio/mp4" && detected == "video/mp4" || mime == "audio/aac" && detected == "audio/aac" || mime == "audio/aiff" && detected == "audio/aiff") {
+	if !(detected == mime || mime == "audio/wav" && detected == "audio/wave" ||
+		mime == "audio/ogg" && (detected == "application/ogg" || detected == "video/ogg") ||
+		mime == "video/ogg" && detected == "application/ogg" || mime == "audio/mp4" && detected == "video/mp4") {
 		return fmt.Errorf("file signature does not match its preview type")
 	}
 	if !strings.HasPrefix(mime, "image/") {

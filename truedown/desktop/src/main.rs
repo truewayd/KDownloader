@@ -19,6 +19,7 @@ mod menu_icons;
 mod pickers;
 mod placement;
 mod popup_cache;
+mod preview_media;
 mod profile;
 mod startup;
 mod task_clipboard;
@@ -214,6 +215,7 @@ fn main() {
         data_dir.clone(),
     ));
     let application = tauri::Builder::default()
+        .register_asynchronous_uri_scheme_protocol("tdmedia", preview_media::serve)
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if !args
                 .iter()

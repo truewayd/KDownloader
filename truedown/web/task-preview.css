@@ -12,6 +12,14 @@ body { margin: 0; overflow: hidden; }
 .preview-stage img { display: block; flex: none; max-width: none; max-height: none; margin: auto; user-select: none; }
 .preview-stage.can-pan { cursor: grab; }
 .preview-stage.is-panning { cursor: grabbing; }
+@media (prefers-reduced-motion: no-preference) {
+  .preview-stage > :is(img, pre, .preview-player, .archive-tree) { animation: preview-enter 180ms ease-out; }
+  @keyframes preview-enter { from { opacity: 0; } }
+  .preview-audio .player-artwork { transition: transform 250ms var(--kd-ease-standard); }
+  .preview-audio[data-playing="true"] .player-artwork { transform: scale(1.06); }
+  .player-controls button .icon, .player-controls button svg { transition: transform 140ms var(--kd-ease-standard); }
+  .player-controls button:active svg { transform: scale(.88); }
+}
 .preview-stage pre { align-self: start; justify-self: center; box-sizing: border-box; width: min(100%, 960px); min-width: 0; margin: 0; padding: 24px; border-radius: var(--kd-radius); background: color-mix(in srgb, var(--kd-surface) 65%, transparent); white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; font: 13px/1.8 var(--kd-mono); }
 .preview-stage[data-kind="archive"] { display: block; }
 .archive-tree { width: min(100%, 960px); margin: 0 auto; border: 1px solid var(--kd-border); border-radius: var(--kd-radius); overflow: hidden; }

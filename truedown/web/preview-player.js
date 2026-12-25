@@ -1,4 +1,4 @@
-/* Downloaded bytes stay in blob-backed media elements; controls have no native privileges. */
+/* Playback controls operate on the media element only. */
 window.TrueDownPreviewPlayer = (() => {
   const formatTime = value => {
     const seconds = Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
@@ -135,6 +135,8 @@ window.TrueDownPreviewPlayer = (() => {
     root.setAttribute("aria-keyshortcuts", "Space K M F ArrowLeft ArrowRight");
     for (const event of ["timeupdate", "durationchange", "progress", "loadedmetadata", "seeked"]) on(media, event, updateTime);
     for (const event of ["play", "pause", "ended", "playing"]) on(media, event, syncPlayback);
+    // Metadata-only preload may never reach canplay until the user starts playback.
+    on(media, "loadedmetadata", () => { play.disabled = false; syncPlayback(); });
     on(media, "canplay", () => { play.disabled = false; syncPlayback(); });
     on(media, "waiting", () => { state.textContent = "正在缓冲…"; });
     on(media, "seeking", () => { state.textContent = "正在定位…"; });

@@ -27,7 +27,7 @@ pub struct Windows {
     pub task_preview: std::sync::Mutex<TaskDetails>,
 }
 
-#[derive(Clone, Copy, Default, serde::Serialize)]
+#[derive(Clone, Copy, Default, PartialEq, serde::Serialize)]
 pub struct TaskDetails {
     id: u64,
     open: bool,
@@ -35,6 +35,10 @@ pub struct TaskDetails {
 }
 
 impl TaskDetails {
+    pub fn matches_media(&self, id: u64, revision: u64) -> bool {
+        self.open && self.id == id && self.revision == revision
+    }
+
     pub fn matches_request(&self, path: &str) -> bool {
         let Ok(url) = tauri::Url::parse(&format!("http://localhost{path}")) else {
             return false;
@@ -205,11 +209,7 @@ pub fn allowed(window: &str, method: &str, path: &str) -> bool {
             _ => false,
         },
         "task-preview" => match method {
-            "GET" => {
-                path == "/tasks/preview"
-                    || path == "/tasks/preview/stream"
-                    || path == "/tasks/archive-preview"
-            }
+            "GET" => matches!(path, "/tasks/preview" | "/tasks/archive-preview"),
             "POST" => {
                 ["/tasks/open-file", "/tasks/open-folder", "/tasks/open-with"].contains(&path)
             }
@@ -611,7 +611,12 @@ mod tests {
         assert!(!target.matches_request("/tasks/preview?id=43"));
         assert!(!target.matches_request("/tasks/preview?id=42&id=43"));
         assert!(!target.matches_request("/tasks/preview"));
+        assert!(target.matches_media(42, 1));
+        assert!(!target.matches_media(42, 2));
+        assert!(!target.matches_media(43, 1));
         target.open = false;
+        assert!(!target.matches_media(42, 1));
+        assert!(!allowed("task-preview", "GET", "/tasks/preview/stream"));
         assert!(!target.matches_request("/tasks/preview?id=42"));
         assert!(allowed("task-preview", "GET", "/tasks/preview"));
         assert!(allowed("task-preview", "POST", "/tasks/open-with"));

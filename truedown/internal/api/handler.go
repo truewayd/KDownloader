@@ -731,10 +731,14 @@ func RegisterWithLAN(mux *http.ServeMux, dm *downloader.Manager, auth TokenAuth,
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		offset, err := boundedQueryInt(r, "offset", 0, 0, downloader.MaxPreviewSize)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
+		// The manager applies the file-type limit. Media offsets can exceed 64 MiB.
+		var offset uint64
+		if raw := strings.TrimSpace(r.URL.Query().Get("offset")); raw != "" {
+			offset, err = strconv.ParseUint(raw, 10, 53)
+			if err != nil {
+				http.Error(w, "Invalid preview offset", http.StatusBadRequest)
+				return
+			}
 		}
 		chunk, err := dm.PreviewTask(id, int64(offset), r.URL.Query().Get("version"))
 		if err != nil {

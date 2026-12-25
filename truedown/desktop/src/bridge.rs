@@ -348,7 +348,7 @@ impl Bridge {
         let task_read = request.method == "GET"
             && matches!(
                 request.path.split('?').next(),
-                Some("/tasks" | "/tasks/changes")
+                Some("/tasks" | "/tasks/changes" | "/tasks/preview" | "/tasks/archive-preview")
             );
         let deadline =
             tokio::time::Instant::now() + Duration::from_secs(if task_read { 12 } else { 365 });

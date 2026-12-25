@@ -16,6 +16,7 @@ try {
  browser=await chromium.launch({headless:true,...(process.env.TRUEDOWN_CHROME_PATH ? {executablePath:process.env.TRUEDOWN_CHROME_PATH}: {})});
  const page=await browser.newPage({viewport:{width:1000,height:760}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.addInitScript(()=>{
+  localStorage.setItem("truedown-language-v1", "zh-CN");
   window.__TRUEDOWN_PLATFORM__='windows'; window.events={}; window.requests=[]; window.mode='normal';
   window.__TAURI__={event:{listen:async (name,cb)=>{events[name]=cb;return ()=>{};}}, core:{invoke:async (command,args)=>{
    if(command==='task_preview_state')return {id:1,revision:1,open:true};

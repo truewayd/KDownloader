@@ -10,7 +10,7 @@
     const wrap = wrapButton.getAttribute("aria-pressed") !== "true";
     wrapButton.setAttribute("aria-pressed", String(wrap)); stage.classList.toggle("preview-nowrap", !wrap);
   };
-  let target = null, controller = null, objectURL = null, picture = null, fit = true, scale = 1, disposed = false;
+  let target = null, controller = null, picture = null, fit = true, scale = 1, disposed = false;
   let retryTimer = 0, retryDelay = 1000;
   const caption = document.querySelector("title");
   const panning = KDComponents.drag.bindPointer(stage, down => {
@@ -37,10 +37,12 @@
     panning.cancel(); stage.classList.remove("can-pan");
     controller?.abort(); controller = null;
     player?.dispose(); player = null;
-    for (const media of stage.querySelectorAll("video, audio")) { media.pause(); media.removeAttribute("src"); media.load(); }
+    for (const media of stage.querySelectorAll("video, audio")) {
+      media.onerror = null; media.pause(); media.removeAttribute("src"); media.load();
+    }
     stage.replaceChildren(); picture = null;
-    if (objectURL) URL.revokeObjectURL(objectURL);
-    objectURL = null;
+    stage.scrollTop = stage.scrollLeft = 0;
+    message("");
     zoomButtons.forEach(button => { button.disabled = true; });
     scaleLabel.textContent = "—";
     document.querySelector(".preview-zoom").hidden = true; wrapButton.hidden = true;
@@ -132,21 +134,30 @@
       try {
         const archive = await requestJSON(`/tasks/archive-preview?id=${snapshot.id}&cursor=0`, { signal: abort.signal });
         if (current() && archive?.format) { renderArchive(snapshot, archive, abort); return; }
-      } catch (error) { if (error.status !== 415) throw error; }
+      } catch (error) {
+        if (error.status !== 415) {
+          error.previewRetry = error.status === undefined || error.status >= 500;
+          throw error;
+        }
+      }
+      if (!current()) return;
       let offset = 0, version = "", metadata, digest;
-      const chunks = [];
+      let bytes;
       do {
         const chunk = await requestJSON(`/tasks/preview?id=${snapshot.id}&offset=${offset}&version=${version}`, { signal: abort.signal })
           .catch(error => { error.previewRetry = error.status === undefined || error.status >= 500; throw error; });
         if (!current()) return;
-        if (!Number.isSafeInteger(chunk.size) || chunk.size < 0 || chunk.size > 64 * 1024 * 1024 || chunk.offset !== offset
+        const streamedMedia = offset === 0 && /^(audio|video)\//.test(chunk.mime);
+        const limit = chunk.mime === "text/plain" ? 2 * 1024 * 1024 : 64 * 1024 * 1024;
+        if (!Number.isSafeInteger(chunk.size) || chunk.size < 0 || (!streamedMedia && chunk.size > limit) || chunk.offset !== offset
+          || typeof chunk.name !== "string" || typeof chunk.mime !== "string"
           || !/^[a-f0-9]{64}$/.test(chunk.version) || (version && chunk.version !== version)
           || typeof chunk.data !== "string" || chunk.data.length > 700000
           || (metadata && (chunk.size !== metadata.size || chunk.mime !== metadata.mime || chunk.name !== metadata.name))) throw new Error("文件预览响应无效");
-        const streamedMedia = offset === 0 && (chunk.mime.startsWith("audio/") || chunk.mime.startsWith("video/"));
         if (offset === 0 && !streamedMedia) {
           if (!/^[a-f0-9]{64}$/.test(chunk.sha256)) throw new Error("文件校验信息无效");
           digest = chunk.sha256;
+          bytes = new Uint8Array(chunk.size);
         }
         metadata = chunk; version = chunk.version;
         if (streamedMedia) {
@@ -156,21 +167,19 @@
           const element = document.createElement(type);
           player = TrueDownPreviewPlayer.create(element, metadata.name, text => { if (current()) message(text); });
           element.onerror = () => { if (current()) message("当前 WebView 无法解码此文件，请选择打开文件或打开方式。"); };
-          element.src = `/tasks/preview/stream?id=${encodeURIComponent(snapshot.id)}&version=${encodeURIComponent(version)}`;
+          caption.setAttribute("data-i18n-ignore", "");
+          document.title = metadata.name.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
+          element.src = window.__TAURI__.core.convertFileSrc(`${snapshot.id}-${snapshot.revision}-${metadata.size}-${version}`, "tdmedia");
           stage.append(player.element); info.textContent = `${metadata.name} · ${(metadata.size / 1024 / 1024).toFixed(2)} MiB`;
           message(""); return;
         }
         const binary = atob(chunk.data);
-        const bytes = new Uint8Array(binary.length);
-        for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
-        if (bytes.length !== Math.min(512 * 1024, chunk.size - offset)) throw new Error("文件预览不完整");
-        chunks.push(bytes); offset += bytes.length;
+        if (binary.length !== Math.min(512 * 1024, chunk.size - offset)) throw new Error("文件预览不完整");
+        for (let index = 0; index < binary.length; index++) bytes[offset + index] = binary.charCodeAt(index);
+        offset += binary.length;
         message(`正在读取文件… ${chunk.size ? Math.round(offset / chunk.size * 100) : 100}%`);
       } while (offset < metadata.size);
       if (!current()) return;
-      const blob = new Blob(chunks, { type: metadata.mime });
-      chunks.length = 0;
-      let bytes = await blob.arrayBuffer();
       const actual = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map(byte => byte.toString(16).padStart(2, "0")).join("");
       if (!current()) return;
       if (actual !== digest) throw new Error("文件在读取过程中发生变化，请重新打开预览。");
@@ -184,27 +193,27 @@
         if (!current()) return;
         const pre = document.createElement("pre"); pre.textContent = text; stage.append(pre);
       } else {
-        const type = metadata.mime.startsWith("image/") ? "img" : metadata.mime.startsWith("audio/") ? "audio" : metadata.mime.startsWith("video/") ? "video" : null;
-        if (!type) throw new Error("此格式暂不支持预览，请选择打开文件或打开方式。");
-        stage.dataset.kind = type; kindLabel.textContent = { img: "图片", audio: "音频", video: "视频" }[type];
-        kindIcon.setAttribute("href", `/icons.svg#icon-${{ img: "image", audio: "music", video: "video" }[type]}`);
-        objectURL = URL.createObjectURL(blob);
-        const element = document.createElement(type);
-        if (type === "img") {
-          document.querySelector(".preview-zoom").hidden = false;
-          element.alt = metadata.name; element.draggable = false;
-          element.onload = () => {
-            if (!current()) return;
-            picture = element; fit = true; resize();
-            imageHint.hidden = false;
-            info.textContent += ` · ${element.naturalWidth} × ${element.naturalHeight}`;
-            zoomButtons.forEach(button => { button.disabled = false; });
-          };
-        } else {
-          player = TrueDownPreviewPlayer.create(element, metadata.name, text => { if (current()) message(text); });
-        }
-        element.onerror = () => { if (current()) message("当前 WebView 无法解码此文件，请选择打开文件或打开方式。"); };
-        element.src = objectURL; stage.append(player ? player.element : element);
+        if (!/^image\/(png|jpeg|gif|bmp|webp)$/.test(metadata.mime)) throw new Error("此格式暂不支持预览，请选择打开文件或打开方式。");
+        stage.dataset.kind = "img"; kindLabel.textContent = "图片";
+        kindIcon.setAttribute("href", "/icons.svg#icon-image");
+        const element = new Image();
+        element.alt = metadata.name; element.draggable = false;
+        const url = URL.createObjectURL(new Blob([bytes], { type: metadata.mime }));
+        bytes = null;
+        abort.signal.addEventListener("abort", () => element.removeAttribute("src"), { once: true });
+        element.src = url;
+        try { await element.decode(); }
+        catch {
+          if (!current()) return;
+          message("当前 WebView 无法解码此文件，请选择打开文件或打开方式。");
+          return;
+        } finally { URL.revokeObjectURL(url); }
+        if (!current()) return;
+        document.querySelector(".preview-zoom").hidden = false;
+        imageHint.hidden = false;
+        info.textContent += ` · ${element.naturalWidth} × ${element.naturalHeight}`;
+        stage.append(element); picture = element; fitImage();
+        zoomButtons.forEach(button => { button.disabled = false; });
       }
       bytes = null;
       message("");
@@ -233,7 +242,7 @@
     const append = page => {
       for (const entry of page.entries) {
         const row = document.createElement("div"); row.className = "archive-entry"; row.setAttribute("role", "listitem");
-        const icon = document.createElement("span"); icon.textContent = entry.directory ? "▸" : "•"; icon.setAttribute("aria-hidden", "true");
+        const icon = KDComponents.createSpriteIcon(entry.directory ? "/icons.svg#icon-folder" : "/icons.svg#icon-file");
         const name = document.createElement("span"); name.className = "kd-selectable archive-entry-name"; name.textContent = entry.name;
         const size = document.createElement("span"); size.className = "archive-entry-size";
         size.textContent = entry.directory ? "目录" : archive.format === "gzip" ? "原始大小未知" : `${entry.declaredSize.toLocaleString()} B`;

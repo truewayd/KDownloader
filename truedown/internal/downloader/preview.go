@@ -27,9 +27,9 @@ type PreviewChunk struct {
 
 func previewMIME(name string) string {
 	switch strings.ToLower(filepath.Ext(name)) {
-	case ".png":
+	case ".png", ".apng":
 		return "image/png"
-	case ".jpg", ".jpeg":
+	case ".jpg", ".jpeg", ".jfif", ".jpe":
 		return "image/jpeg"
 	case ".gif":
 		return "image/gif"
@@ -65,6 +65,10 @@ func previewMIME(name string) string {
 	return ""
 }
 
+func validPreviewName(name string) bool {
+	return filepath.IsLocal(name) && filepath.Base(name) == name && !strings.ContainsAny(name, "/\\:\x00") && name != "." && name != ".."
+}
+
 // Only manager-owned completed output can be read. Never accept a file path.
 func (m *Manager) PreviewTask(id, offset int64, version string) (PreviewChunk, error) {
 	var result PreviewChunk
@@ -79,14 +83,15 @@ func (m *Manager) PreviewTask(id, offset int64, version string) (PreviewChunk, e
 		return result, &ValidationError{Message: "Download must be completed before previewing"}
 	}
 	name := task.OutputName
-	if !filepath.IsLocal(name) || filepath.Base(name) != name || strings.ContainsAny(name, "/\\:\x00") || name == "." || name == ".." {
+	if !validPreviewName(name) {
 		return result, &ValidationError{Message: "Invalid task output name"}
 	}
 	mime := previewMIME(name)
 	if mime == "" {
 		return result, &ValidationError{Message: "This file type cannot be previewed; use Open or Open with"}
 	}
-	if offset < 0 || offset%PreviewChunkSize != 0 || offset >= MaxPreviewSize || len(version) > 64 || (offset > 0 && len(version) != 64) {
+	media := strings.HasPrefix(mime, "audio/") || strings.HasPrefix(mime, "video/")
+	if offset < 0 || offset%PreviewChunkSize != 0 || (!media && offset >= MaxPreviewSize) || len(version) > 64 || (offset > 0 && len(version) != 64) {
 		return result, &ValidationError{Message: "Invalid preview range"}
 	}
 	path, err := filepath.Abs(filepath.Join(task.Folder, name))
@@ -104,7 +109,7 @@ func (m *Manager) PreviewTask(id, offset int64, version string) (PreviewChunk, e
 		return result, &ValidationError{Message: "Preview requires a regular file"}
 	}
 	limit := int64(MaxPreviewSize)
-	if strings.HasPrefix(mime, "audio/") || strings.HasPrefix(mime, "video/") {
+	if media {
 		limit = 0
 	} else if mime == "text/plain" {
 		limit = 2 * 1024 * 1024
@@ -120,11 +125,11 @@ func (m *Manager) PreviewTask(id, offset int64, version string) (PreviewChunk, e
 		return result, &ValidationError{Message: "File changed during preview; reopen the preview"}
 	}
 	digest := ""
-	if offset == 0 {
+	if offset == 0 || media {
 		if err := validatePreviewMedia(file, info.Size(), mime); err != nil {
 			return result, &ValidationError{Message: err.Error()}
 		}
-		if !strings.HasPrefix(mime, "audio/") && !strings.HasPrefix(mime, "video/") {
+		if !media {
 			hash := sha256.New()
 			count, err := io.Copy(hash, io.NewSectionReader(file, 0, info.Size()))
 			if err != nil || count != info.Size() {
@@ -135,8 +140,8 @@ func (m *Manager) PreviewTask(id, offset int64, version string) (PreviewChunk, e
 	}
 	data := make([]byte, min(int64(PreviewChunkSize), info.Size()-offset))
 	if len(data) > 0 {
-		if _, err := file.ReadAt(data, offset); err != nil && err != io.EOF {
-			return result, err
+		if n, err := file.ReadAt(data, offset); err != nil || n != len(data) {
+			return result, &ValidationError{Message: "File changed during preview"}
 		}
 	}
 	after, err := file.Stat()
@@ -158,6 +163,9 @@ func (m *Manager) OpenPreviewStream(id int64, version string) (*os.File, func(),
 		return nil, nil, nil, "", &ValidationError{Message: "Download must be completed before previewing"}
 	}
 	name := task.OutputName
+	if !validPreviewName(name) {
+		return nil, nil, nil, "", &ValidationError{Message: "Invalid task output name"}
+	}
 	mime := previewMIME(name)
 	if mime == "" || (!strings.HasPrefix(mime, "audio/") && !strings.HasPrefix(mime, "video/")) {
 		return nil, nil, nil, "", &ValidationError{Message: "Only audio and video files can be streamed"}
@@ -186,6 +194,12 @@ func (m *Manager) OpenPreviewStream(id int64, version string) (*os.File, func(),
 		file.Close()
 		release()
 		return nil, nil, nil, "", &ValidationError{Message: err.Error()}
+	}
+	current, ok := m.GetTask(id)
+	if !ok || current.Status != StatusDone || current.Folder != task.Folder || current.OutputName != name {
+		file.Close()
+		release()
+		return nil, nil, nil, "", &ValidationError{Message: "Task changed during preview"}
 	}
 	return file, release, info, mime, nil
 }

@@ -133,13 +133,16 @@ pub async fn core_request(
     if !windows::allowed(window.label(), &request.method, path) {
         return Err("This operation is unavailable in this window".into());
     }
-    if window.label() == "task-preview" {
+    let preview_target = if window.label() == "task-preview" {
         let state = app.state::<windows::Windows>();
         let target = *state.task_preview.lock().unwrap();
         if !target.matches_request(&request.path) {
             return Err("Preview request does not match its current task".into());
         }
-    }
+        Some(target)
+    } else {
+        None
+    };
     if path == "/auth/token" {
         return Err("Use the native clipboard action for API credentials".into());
     }
@@ -199,6 +202,11 @@ pub async fn core_request(
         bridge.allow_path_foreground().await;
     }
     let mut response = bridge.request(request).await?;
+    if let Some(target) = preview_target {
+        if *app.state::<windows::Windows>().task_preview.lock().unwrap() != target {
+            return Err("Preview target changed during request".into());
+        }
+    }
     if task_changed && (200..300).contains(&response.status) {
         let _ = app.emit_to("main", "truedown:task-changed", ());
     }
