@@ -135,6 +135,7 @@ function initTaskDetails() {
 }
 
 function stopTaskDetails() {
+  taskChart.clear();
   clearTimeout(taskDetailTimer);
   taskDetailRead++;
   taskDetailAbort?.abort();
@@ -200,6 +201,7 @@ async function loadTaskDetails() {
       && !document.getElementById("task-detail-status").textContent;
     if (detail.groups) applyFileGroups(detail.groups);
     taskDetailData = detail;
+    taskChart.sample(detail.status === "downloading" ? id : null, detail.downloadSpeed, detail.settings.maxSpeedBps);
     if (taskStatusByID.has(id)) taskStatusByID.set(id, detail.status);
     if (!unchanged) renderTaskDetails(detail);
     const content = document.querySelector(".task-detail-scroll");
@@ -207,6 +209,7 @@ async function loadTaskDetails() {
     document.getElementById("task-detail-status").textContent = "";
   } catch (error) {
     if (!current() || error.name === "AbortError") return;
+    taskChart.clear();
     document.getElementById("task-detail-status").textContent = error.status === 404 ? "\u6b64\u4efb\u52a1\u5df2\u88ab\u79fb\u9664\u3002" : `读取失败，正在自动重试：${error.message}`;
     document.getElementById("task-settings-save").disabled = true;
     document.getElementById("task-detail-actions").replaceChildren();

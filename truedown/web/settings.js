@@ -296,7 +296,11 @@ async function saveDownloadSettings(event) {
   for (const panel of settingsPanels(page)) {
     if (panel.hasAttribute("data-settings-independent")) continue;
     const invalid = [...panel.querySelectorAll("input, textarea, select")].find((input) => !input.disabled && !input.checkValidity());
-    if (invalid) { invalid.reportValidity(); return; }
+    if (invalid) {
+      const group = invalid.closest("details");
+      if (group) group.open = true;
+      invalid.reportValidity(); return;
+    }
   }
   const previousFocus = document.activeElement;
   const edits = [...(settingsDirtyControls.get(page) || [])].map(control => ({ control, value: control.value, checked: control.checked }));
@@ -331,6 +335,7 @@ async function saveDownloadSettings(event) {
       els.cfgTaskConcurrency.value = runtimeSettings.concurrentDownloads;
       els.cfgGlobalSpeed.value = normalizedSpeed.value || "";
       els.cfgGlobalSpeedUnit.value = String(normalizedSpeed.unit);
+      renderQueueCapacity();
     } else if (page === "files") {
       Object.assign(next, { folder: els.cfgFolder.value.trim(), allocation: els.cfgAllocation.value, checkIntegrity: els.cfgCheckIntegrity.checked, remoteTime: els.cfgRemoteTime.checked });
     } else if (page === "engine") {
@@ -574,6 +579,27 @@ function renderProxyMode() {
   els.cfgProxy.required = els.cfgProxyMode.value === "custom";
 }
 
+function renderQueueCapacity() {
+  const chart = document.getElementById("queue-capacity");
+  const count = Number(els.cfgTaskConcurrency.value || 3);
+  const speed = Math.round(Number(els.cfgGlobalSpeed.value) * Number(els.cfgGlobalSpeedUnit.value));
+  chart.hidden = !Number.isInteger(count) || count < 1 || count > 64 || !Number.isSafeInteger(speed) || speed < 0;
+  if (chart.hidden) return;
+  const track = chart.querySelector(".capacity-track");
+  if (track.childElementCount !== count) {
+    track.replaceChildren(...Array.from({ length: count }, () => document.createElement("span")));
+  }
+  document.getElementById("capacity-slots").textContent = TrueDownI18n.format("{0} 个并行任务", count);
+  document.getElementById("capacity-share").textContent = speed
+    ? TrueDownI18n.format("均分估算，每项 {0}", taskDownloadedBytes(Math.round(speed / count)) + "/s")
+    : TrueDownI18n.t("不限速");
+}
+
+document.getElementById("queue-capacity").closest("fieldset").addEventListener("input", renderQueueCapacity);
+window.addEventListener("truedown:language-changed", () => {
+  if (currentSettingsPage === "general" && els.cfgTaskConcurrency) renderQueueCapacity();
+});
+
 function renderDownloadSettings(settings = downloadSettings, rules = downloadRules, runtime = runtimeSettings, page = "") {
   if (!page || page === "general") {
     const globalSpeed = displaySpeed(runtime.globalDownloadLimitBps);
@@ -581,6 +607,7 @@ function renderDownloadSettings(settings = downloadSettings, rules = downloadRul
     els.cfgTaskConcurrency.value = runtime.concurrentDownloads;
     els.cfgGlobalSpeed.value = globalSpeed.value || "";
     els.cfgGlobalSpeedUnit.value = String(globalSpeed.unit);
+    renderQueueCapacity();
     els.cfgSpeed.value = settings.speed || "";
     els.cfgSpeedUnit.value = String(settings.speedUnit);
   }

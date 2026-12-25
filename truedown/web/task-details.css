@@ -46,9 +46,7 @@ tr[data-status="paused"] progress::-moz-progress-bar { background: var(--kd-warn
 .task-info-grid dd { margin: 0; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
 .task-detail-footer { display: flex; justify-content: flex-end; padding: 12px 24px; flex-shrink: 0; background: var(--kd-bg); }
 .task-transfer-section { margin-top: 16px; }
-.task-transfer-section summary { cursor: pointer; font-size: 13px; padding: 4px 0; border-radius: 4px; }
-.task-transfer-section summary:focus-visible { outline: 2px solid var(--kd-focus); outline-offset: 2px; }
-.task-transfer-section summary .hint { float: right; margin: 0; font-variant-numeric: tabular-nums; }
+.task-transfer-section summary .hint { margin: 0; font-variant-numeric: tabular-nums; }
 .task-transfer-section .hint { margin: 8px 0; font-size: 12px; }
 .task-transfer-section .hint:empty { display: none; }
 .task-transfer-section .task-info-grid { margin-top: 12px; }

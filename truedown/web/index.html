@@ -31,6 +31,7 @@
   <script src="/task-columns.js" defer></script>
   <script src="/task-view.js" defer></script>
   <script src="/task-data.js" defer></script>
+  <script src="/speed-chart.js" defer></script>
   <script src="/task-transfer.js" defer></script>
   <script src="/task-details.js" defer></script>
   <script src="/file-groups.js" defer></script>
@@ -88,6 +89,8 @@
               <span class="notice-copy"><span id="workspace-notice-title"></span><small id="workspace-notice-detail"></small></span>
               <span id="workspace-traffic" hidden>
                 <span class="traffic-speed"><svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#icon-gauge"></use></svg><strong id="workspace-speed" data-i18n-ignore>0 B/s</strong></span>
+                <svg id="workspace-chart" class="speed-chart" viewBox="0 0 300 76" preserveAspectRatio="none" aria-hidden="true" focusable="false" hidden></svg>
+                <span class="speed-chart-caption"><span>最近 60 秒</span><span class="speed-peak"></span></span>
                 <span class="traffic-count" data-tooltip="下载中"><svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#icon-download"></use></svg><span id="active-count">0</span></span>
                 <span class="traffic-count" data-tooltip="出错"><svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#icon-circle-alert"></use></svg><span id="error-count">0</span></span>
               </span>
@@ -216,7 +219,7 @@
           <section class="about-open-source" aria-labelledby="open-source-title">
             <div class="settings-section-heading"><h3 id="open-source-title">开源项目与参考</h3><p class="hint">感谢以下项目。运行依赖、协议与行为参考的具体用途见各项说明。</p></div>
             <ul id="open-source-projects" class="open-source-projects" role="list"></ul>
-            <details id="open-source-licenses"><summary>完整许可证与第三方声明</summary><pre class="license-notices kd-selectable" id="license-notices" tabindex="0" aria-label="完整许可证与第三方声明"></pre></details>
+            <details class="disclosure" id="open-source-licenses"><summary>完整许可证与第三方声明<svg class="icon disclosure-chevron" aria-hidden="true" focusable="false"><use href="/icons.svg#icon-chevron-down"></use></svg></summary><pre class="license-notices kd-selectable" id="license-notices" tabindex="0" aria-label="完整许可证与第三方声明"></pre></details>
           </section>
         </section>
         <section class="settings-section" data-settings-page="application" aria-labelledby="settings-application-title" hidden>
@@ -246,46 +249,32 @@
             <div class="settings-section-heading">
               <h3 id="settings-general-title">下载与网络</h3>
             </div>
-            <fieldset class="settings-group" id="lan-transfer" data-settings-independent>
-              <legend>局域网任务分配</legend>
-              <p class="hint">两台设备互填配对码。发送设备转发新任务，接收设备入队后返回回执。</p>
+            <fieldset class="settings-group">
+              <legend>当前下载队列</legend>
+              <p class="hint">保存后立即应用于当前队列。</p>
               <div class="form-grid">
                 <div class="field settings-row">
-                  <label for="lan-mode">任务处理方式</label>
-                  <select class="kd-select" id="lan-mode" disabled>
-                    <option value="local">在本机下载</option>
-                    <option value="send">转发给配对设备</option>
-                    <option value="receive">接收配对设备的任务</option>
-                  </select>
+                  <label for="cfg-task-concurrency">并行任务</label>
+                  <input class="kd-input" id="cfg-task-concurrency" type="number" min="1" max="64" placeholder="3" aria-describedby="cfg-task-concurrency-help">
+                  <p class="hint" id="cfg-task-concurrency-help">1–64，默认 3；其余任务排队等待。</p>
                 </div>
                 <div class="field settings-row">
-                  <label for="lan-device-id">本机配对码</label>
-                  <input class="kd-input" id="lan-device-id" type="text" readonly spellcheck="false">
-                </div>
-                <div class="field settings-row" id="lan-peer-field" hidden>
-                  <label for="lan-peer-id">对方配对码</label>
-                  <input class="kd-input" id="lan-peer-id" type="text" maxlength="64" autocomplete="off" spellcheck="false">
-                </div>
-                <div class="field settings-row" id="lan-address-field" hidden>
-                  <label for="lan-address">接收设备 IPv4 地址</label>
-                  <input class="kd-input" id="lan-address" type="text" maxlength="15" autocomplete="off" spellcheck="false">
-                  <p class="hint">留空自动发现。只向配对码匹配的设备发送任务。</p>
+                  <label for="cfg-global-speed">总限速</label>
+                  <div class="input-group">
+                    <input class="kd-input" id="cfg-global-speed" type="number" min="0" step="any" placeholder="0">
+                    <select class="kd-select" id="cfg-global-speed-unit" aria-label="全局限速单位">
+                      <option value="1048576">MB/s</option>
+                      <option value="1024">KB/s</option>
+                      <option value="1073741824">GB/s</option>
+                    </select>
+                  </div>
+                  <p class="hint">所有任务的合计速度，0 表示不限速。</p>
                 </div>
               </div>
-              <p class="hint" id="lan-send-hint" hidden>HTTP(S) 任务及其请求头会发送给配对设备。文件存到接收设备，离线任务保留七天。</p>
-              <p class="hint" id="lan-receive-hint" hidden>只配对你信任的设备。对方可在本机提交下载任务。</p>
-              <div class="update-card-actions">
-                <button class="kd-button" id="lan-save" type="button" disabled>保存局域网设置</button>
-                <button class="kd-button" id="lan-discover" type="button" hidden>发现接收设备</button>
+              <div id="queue-capacity" hidden>
+                <div class="capacity-track" aria-hidden="true"></div>
+                <div class="speed-chart-caption"><span id="capacity-slots"></span><span id="capacity-share"></span></div>
               </div>
-              <p class="hint" id="lan-feedback" role="status"></p>
-              <p class="hint" id="lan-state"></p>
-              <p class="hint" id="lan-active-ports" hidden></p>
-              <section id="lan-receipts" aria-labelledby="lan-receipts-title" hidden>
-                <h4 id="lan-receipts-title">转发任务与回执</h4>
-                <button class="kd-button" id="lan-move-local" type="button" hidden>添加到本机任务列表</button>
-                <ul id="lan-jobs"></ul>
-              </section>
             </fieldset>
             <fieldset class="settings-group">
               <legend>新任务默认值</legend>
@@ -310,50 +299,12 @@
               </div>
               </div>
             </fieldset>
-            <fieldset class="settings-group">
-              <legend>当前下载队列</legend>
-              <p class="hint">保存后立即应用于当前队列。</p>
-              <div class="form-grid">
-                <div class="field settings-row">
-                  <label for="cfg-task-concurrency">并行任务</label>
-                  <input class="kd-input" id="cfg-task-concurrency" type="number" min="1" max="64" placeholder="3" aria-describedby="cfg-task-concurrency-help">
-                  <p class="hint" id="cfg-task-concurrency-help">1–64，默认 3；其余任务排队等待。</p>
-                </div>
-                <div class="field settings-row">
-                  <label for="cfg-global-speed">总限速</label>
-                  <div class="input-group">
-                    <input class="kd-input" id="cfg-global-speed" type="number" min="0" step="any" placeholder="0">
-                    <select class="kd-select" id="cfg-global-speed-unit" aria-label="全局限速单位">
-                      <option value="1048576">MB/s</option>
-                      <option value="1024">KB/s</option>
-                      <option value="1073741824">GB/s</option>
-                    </select>
-                  </div>
-                  <p class="hint">所有任务的合计速度，0 表示不限速。</p>
-                </div>
-              </div>
-            </fieldset>
           </section>
 <section data-settings-page="general" hidden class="settings-section" aria-labelledby="settings-network-title">
             <div class="settings-section-heading">
               <h3 id="settings-network-title">网络与重试</h3>
               <p>仅用于新任务。</p>
             </div>
-            <fieldset class="settings-group">
-              <legend>失败重试</legend>
-              <div class="form-grid">
-              <div class="field settings-row">
-                <label for="cfg-tries">尝试次数</label>
-                <input class="kd-input" id="cfg-tries" type="number" min="1" max="100" placeholder="5">
-                <p class="hint">1–100，默认 5。</p>
-              </div>
-              <div class="field settings-row">
-                <label for="cfg-wait">重试间隔（秒）</label>
-                <input class="kd-input" id="cfg-wait" type="number" min="1" max="3600" placeholder="3">
-                <p class="hint">1–3600 秒，默认 3 秒。</p>
-              </div>
-              </div>
-            </fieldset>
             <fieldset class="settings-group">
               <legend>代理连接</legend>
               <p class="hint">用于下载及 Dropbox、Google Drive 链接解析；本机服务保持直连。</p>
@@ -370,28 +321,90 @@
               </div>
             </fieldset>
             <fieldset class="settings-group">
-              <legend>请求信息</legend>
-              <label class="setting-toggle" for="cfg-use-head">
-                <input id="cfg-use-head" type="checkbox" role="switch" class="kd-switch">
-                <span><strong>用 HEAD 获取文件大小</strong><small>普通 HTTP(S) 下载和 Telegraph 媒体启动时，在后台尝试获取未知的文件大小。默认关闭。</small></span>
-              </label>
-              <p class="hint" data-kd-notice="warning" data-kd-notice-title="请求凭据">仅在下载来源要求时填写。默认请求头会被新任务继承，请确认其中的凭据适用于下载来源。</p>
+              <legend>失败重试</legend>
               <div class="form-grid">
               <div class="field settings-row">
-                <label for="cfg-user-agent">User-Agent</label>
-                <input class="kd-input" id="cfg-user-agent" type="text" placeholder="留空使用 aria2 默认值">
+                <label for="cfg-tries">尝试次数</label>
+                <input class="kd-input" id="cfg-tries" type="number" min="1" max="100" placeholder="5">
+                <p class="hint">1–100，默认 5。</p>
               </div>
               <div class="field settings-row">
-                <label for="cfg-referer">Referer</label>
-                <input class="kd-input" id="cfg-referer" type="url" placeholder="https://example.com/">
-              </div>
-              <div class="field field-span-2">
-                <label for="cfg-headers">请求头（JSON）</label>
-                <textarea class="kd-input" id="cfg-headers" rows="3" placeholder='{"Authorization": "Bearer ..."}'></textarea>
-                <p class="hint">JSON 对象的键和值均为字符串，如 {"Accept": "application/octet-stream"}；留空不添加。</p>
+                <label for="cfg-wait">重试间隔（秒）</label>
+                <input class="kd-input" id="cfg-wait" type="number" min="1" max="3600" placeholder="3">
+                <p class="hint">1–3600 秒，默认 3 秒。</p>
               </div>
               </div>
             </fieldset>
+            <details class="disclosure" id="request-options">
+              <summary>请求信息<svg class="icon disclosure-chevron" aria-hidden="true" focusable="false"><use href="/icons.svg#icon-chevron-down"></use></svg></summary>
+              <fieldset class="settings-group">
+                <legend class="visually-hidden">请求信息</legend>
+                <label class="setting-toggle" for="cfg-use-head">
+                  <input id="cfg-use-head" type="checkbox" role="switch" class="kd-switch">
+                  <span><strong>用 HEAD 获取文件大小</strong><small>普通 HTTP(S) 下载和 Telegraph 媒体启动时，在后台尝试获取未知的文件大小。默认关闭。</small></span>
+                </label>
+                <p class="hint" data-kd-notice="warning" data-kd-notice-title="请求凭据">仅在下载来源要求时填写。默认请求头会被新任务继承，请确认其中的凭据适用于下载来源。</p>
+                <div class="form-grid">
+                <div class="field settings-row">
+                  <label for="cfg-user-agent">User-Agent</label>
+                  <input class="kd-input" id="cfg-user-agent" type="text" placeholder="留空使用 aria2 默认值">
+                </div>
+                <div class="field settings-row">
+                  <label for="cfg-referer">Referer</label>
+                  <input class="kd-input" id="cfg-referer" type="url" placeholder="https://example.com/">
+                </div>
+                <div class="field field-span-2">
+                  <label for="cfg-headers">请求头（JSON）</label>
+                  <textarea class="kd-input" id="cfg-headers" rows="3" placeholder='{"Authorization": "Bearer ..."}'></textarea>
+                  <p class="hint">JSON 对象的键和值均为字符串，如 {"Accept": "application/octet-stream"}；留空不添加。</p>
+                </div>
+                </div>
+              </fieldset>
+            </details>
+            <details class="disclosure" id="lan-options">
+              <summary>局域网任务分配<svg class="icon disclosure-chevron" aria-hidden="true" focusable="false"><use href="/icons.svg#icon-chevron-down"></use></svg></summary>
+              <fieldset class="settings-group" id="lan-transfer" data-settings-independent>
+                <legend class="visually-hidden">局域网任务分配</legend>
+                <p class="hint">两台设备互填配对码。发送设备转发新任务，接收设备入队后返回回执。</p>
+                <div class="form-grid">
+                  <div class="field settings-row">
+                    <label for="lan-mode">任务处理方式</label>
+                    <select class="kd-select" id="lan-mode" disabled>
+                      <option value="local">在本机下载</option>
+                      <option value="send">转发给配对设备</option>
+                      <option value="receive">接收配对设备的任务</option>
+                    </select>
+                  </div>
+                  <div class="field settings-row">
+                    <label for="lan-device-id">本机配对码</label>
+                    <input class="kd-input" id="lan-device-id" type="text" readonly spellcheck="false">
+                  </div>
+                  <div class="field settings-row" id="lan-peer-field" hidden>
+                    <label for="lan-peer-id">对方配对码</label>
+                    <input class="kd-input" id="lan-peer-id" type="text" maxlength="64" autocomplete="off" spellcheck="false">
+                  </div>
+                  <div class="field settings-row" id="lan-address-field" hidden>
+                    <label for="lan-address">接收设备 IPv4 地址</label>
+                    <input class="kd-input" id="lan-address" type="text" maxlength="15" autocomplete="off" spellcheck="false">
+                    <p class="hint">留空自动发现。只向配对码匹配的设备发送任务。</p>
+                  </div>
+                </div>
+                <p class="hint" id="lan-send-hint" hidden>HTTP(S) 任务及其请求头会发送给配对设备。文件存到接收设备，离线任务保留七天。</p>
+                <p class="hint" id="lan-receive-hint" hidden>只配对你信任的设备。对方可在本机提交下载任务。</p>
+                <div class="update-card-actions">
+                  <button class="kd-button" id="lan-save" type="button" disabled>保存局域网设置</button>
+                  <button class="kd-button" id="lan-discover" type="button" hidden>发现接收设备</button>
+                </div>
+                <p class="hint" id="lan-feedback" role="status"></p>
+                <p class="hint" id="lan-state"></p>
+                <p class="hint" id="lan-active-ports" hidden></p>
+                <section id="lan-receipts" aria-labelledby="lan-receipts-title" hidden>
+                  <h4 id="lan-receipts-title">转发任务与回执</h4>
+                  <button class="kd-button" id="lan-move-local" type="button" hidden>添加到本机任务列表</button>
+                  <ul id="lan-jobs"></ul>
+                </section>
+              </fieldset>
+            </details>
           </section>
 <section data-settings-page="files" hidden class="settings-section" aria-labelledby="settings-file-title">
             <div class="settings-section-heading">
@@ -464,14 +477,6 @@
                 </div>
               </article>
             </div>
-            <fieldset class="settings-group">
-              <legend>高级参数</legend>
-              <div class="field">
-                <label for="cfg-extra">额外 aria2 参数</label>
-                <textarea class="kd-input" id="cfg-extra" rows="4" placeholder="--min-split-size=1M"></textarea>
-                <p class="hint">仅用于新任务。每行一个 --名称=值，如 --min-split-size=1M；留空不添加。仅接受允许的任务参数，不支持进程、RPC 或本地文件选项。</p>
-              </div>
-            </fieldset>
           </section>
 <section data-settings-page="engine" hidden class="settings-section" aria-labelledby="settings-modules-title">
             <div class="settings-section-heading">
@@ -552,6 +557,19 @@
             <p class="hint" id="bt-identity-help">适用于所有 torrent 和磁力任务，与普通 HTTP User-Agent 独立。仅支持可打印 ASCII，留空恢复上述默认值。保存后应用于内核，已建立的 Peer 连接可能需重连才更新身份。</p>
             <p class="hint">Aria2 Next 2.6.5+ 的诊断日志位于数据目录的 <code>aria2.log</code>；连接和可用性见任务进度。</p>
           </section>
+        <section data-settings-page="engine" hidden class="settings-section" aria-label="高级参数">
+            <details class="disclosure" id="engine-options">
+              <summary>高级参数<svg class="icon disclosure-chevron" aria-hidden="true" focusable="false"><use href="/icons.svg#icon-chevron-down"></use></svg></summary>
+              <fieldset class="settings-group">
+                <legend class="visually-hidden">高级参数</legend>
+                <div class="field">
+                  <label for="cfg-extra">额外 aria2 参数</label>
+                  <textarea class="kd-input" id="cfg-extra" rows="4" placeholder="--min-split-size=1M"></textarea>
+                  <p class="hint">仅用于新任务。每行一个 --名称=值，如 --min-split-size=1M；留空不添加。仅接受允许的任务参数，不支持进程、RPC 或本地文件选项。</p>
+                </div>
+              </fieldset>
+            </details>
+        </section>
 <section data-settings-page="experimental" hidden class="settings-section tracker-research-section" aria-labelledby="settings-tracker-research-title">
             <div class="settings-section-heading">
               <h3 id="settings-tracker-research-title">Tracker 流量研究（实验性）</h3>
@@ -642,8 +660,12 @@
     <section id="task-info-panel" aria-labelledby="task-info-tab">
       <dl class="task-info-grid" id="task-info-grid"></dl>
       <div class="task-detail-progress-row"><progress id="task-detail-progress" max="100" aria-label="下载进度"></progress><span id="task-detail-percent" class="kd-selectable"></span></div>
-      <details class="task-transfer-section" id="task-transfer-section" open>
-        <summary>分块与连接 <span id="task-transfer-summary" class="hint"></span></summary>
+      <div id="task-speed-history" hidden>
+        <div class="speed-chart-caption"><span>最近 60 秒</span><span class="speed-peak"></span><span class="speed-limit"></span></div>
+        <svg id="task-chart" class="speed-chart" viewBox="0 0 300 76" preserveAspectRatio="none" aria-hidden="true" focusable="false"></svg>
+      </div>
+      <details class="task-transfer-section disclosure" id="task-transfer-section" open>
+        <summary>分块与连接 <span id="task-transfer-summary" class="hint"></span><svg class="icon disclosure-chevron" aria-hidden="true" focusable="false"><use href="/icons.svg#icon-chevron-down"></use></svg></summary>
         <p id="task-pieces-status" class="hint"></p>
         <div id="task-piece-map" role="img" aria-label="分块完成情况" hidden></div>
         <div id="task-piece-legend" class="task-piece-legend" hidden><span data-piece-state="complete">已完成</span><span data-piece-state="mixed">部分完成</span><span data-piece-state="pending">未完成</span></div>
@@ -652,7 +674,7 @@
         </div>
         <p id="task-connections-status" class="hint"></p>
       </details>
-      <details class="task-transfer-section"><summary>文件位置与链接</summary><dl class="task-info-grid" id="task-location-grid"></dl></details>
+      <details class="task-transfer-section disclosure"><summary>文件位置与链接<svg class="icon disclosure-chevron" aria-hidden="true" focusable="false"><use href="/icons.svg#icon-chevron-down"></use></svg></summary><dl class="task-info-grid" id="task-location-grid"></dl></details>
     </section>
     <form id="task-settings-form" hidden>
       <p class="hint" data-kd-notice="info">限速即时生效。修改连接数和重试参数前请先暂停任务；已完成的任务仅供查看。</p>
@@ -720,8 +742,8 @@
             </div>
           </div>
 
-          <details class="advanced-options">
-            <summary><svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#icon-chevron-right"></use></svg>高级选项</summary>
+          <details class="advanced-options disclosure">
+            <summary>高级选项<svg class="icon disclosure-chevron" aria-hidden="true" focusable="false"><use href="/icons.svg#icon-chevron-down"></use></svg></summary>
             <div class="advanced-body">
               <p class="hint">仅覆盖本次下载。留空的选项会沿用设置中的默认值。</p>
               <div class="field">

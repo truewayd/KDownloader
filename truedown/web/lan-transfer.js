@@ -54,6 +54,7 @@ function renderLANFields() {
 function applyLANState(value, resetForm) {
   const previous = lanSnapshot;
   lanSnapshot = value;
+  if (!previous && (value.mode !== "local" || value.pending)) document.getElementById("lan-options").open = true;
   const untouched = previous && lanMode.value === previous.mode &&
     lanPeer.value === previous.peerId && lanAddress.value === previous.address;
   if (resetForm || untouched) {

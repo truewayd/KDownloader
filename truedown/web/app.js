@@ -1127,6 +1127,8 @@ async function loadTasks({ force = false, viewport = false } = {}) {
         taskLoadTarget = null;
         return loadTasks();
       }
+      if (entry !== cached) workspaceChart.sample(currentSummary.downloading ? entry.page.epoch || "queue" : null,
+        currentSummary.downloadSpeed, workspaceDownloadLimitBps);
       prefetchTaskViewport();
       return true;
     } catch (error) {
@@ -1188,6 +1190,7 @@ function watchTaskChanges() {
 }
 
 function stopTaskReads() {
+  workspaceChart.clear();
   taskLoadSerial++;
   taskLoadTarget = null;
   loadTasksPromise = null;

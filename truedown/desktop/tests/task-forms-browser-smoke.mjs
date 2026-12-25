@@ -238,6 +238,10 @@ try {
       const advanced = await page.locator("#overlay .advanced-options summary").boundingBox();
       assert.ok(advanced.y >= layout.body.y && advanced.y + advanced.height <= layout.body.y + layout.body.height);
       await page.locator("#overlay .advanced-options summary").click();
+      await page.locator(".advanced-options").evaluate(async node => {
+        node.getBoundingClientRect();
+        await Promise.allSettled(node.getAnimations({ subtree: true }).map(animation => animation.finished));
+      });
       await page.mouse.wheel(0, 3000);
       await page.waitForFunction(() => {
         const body = document.querySelector("#overlay .modal-body");

@@ -86,6 +86,10 @@ function sprite(ids) {
 
 await output("shared/icons.svg", sprite([...manifest.extension, ...notificationKinds.map(kind => `notification-${kind}`)]));
 await output("truedown/web/icons.svg", sprite([...bodies.keys()]));
+// Native selects cannot contain a <use> element.
+await output("truedown/web/select-chevron.svg", `${header}
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#858585" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${bodies.get("chevron-down")}</svg>
+`);
 
 function render(svg, size) {
   // Rasterize the vector at its final physical size; never enlarge a small

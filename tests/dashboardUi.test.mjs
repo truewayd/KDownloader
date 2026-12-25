@@ -35,7 +35,7 @@ test("settings bind the complete defaults snapshot to its revision before awaiti
     taskDefaultsRevision: 7, downloadSettings: { connections: 16, extra: "old value", folder: "D:\\Downloads" },
     DEFAULT_DOWNLOAD_SETTINGS: { connections: 16 }, KDComponents: busyComponents,
     optionalInt: () => 3, parseHeaders() {}, validateSettingsSpeed() {},
-    invalidateSettingRead() {}, displaySpeed: () => ({ value: 0, unit: 1048576 }),
+    invalidateSettingRead() {}, displaySpeed: () => ({ value: 0, unit: 1048576 }), renderQueueCapacity() {},
     normalizeServerRuntimeSettings: value => value, showToast() {},
     renderSettingsCategory() {}, applyTaskDefaults() {},
     requestJSON: (url, options) => {

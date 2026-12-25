@@ -151,7 +151,16 @@ try {
     assert.equal(await page.locator('[data-settings-page="general"]').first().evaluate(node => getComputedStyle(node).animationName), colorScheme === "light" ? "none" : "kd-settings-reveal");
     await page.evaluate(() => Promise.all(document.getAnimations().filter(animation => animation.animationName === "kd-settings-reveal").map(animation => animation.finished.catch(() => {}))));
     assert.equal(await page.title(), "设置");
+    assert.equal(await page.locator("#queue-capacity .capacity-track span").count(), 3);
+    assert.equal(await page.locator("#capacity-share").textContent(), "不限速");
+    await page.locator("#cfg-global-speed").evaluate(input => {
+      input.value = "6"; input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    assert.match(await page.locator("#capacity-share").textContent(), /2.0 MiB/);
+    await page.locator("#cfg-global-speed").evaluate(input => { input.value = ""; renderQueueCapacity(); });
     if (native && colorScheme === "dark") {
+      assert.equal(await page.locator("#lan-options").evaluate(node => node.open), false);
+      await page.locator("#lan-options summary").press("Enter");
       await page.locator("#lan-mode").selectOption("send");
       await page.locator("#lan-peer-id").fill("b".repeat(64));
       await page.locator("#lan-discover").click();
@@ -256,7 +265,11 @@ try {
     await search.fill("Pictures");
     assert.equal(await page.locator("#settings-search-results").textContent(), "没有匹配的设置", "profile values must stay out of search");
     await search.press("Escape");
-    assert.equal(await page.locator('.settings-section details:not(#open-source-licenses)').count(), 0, "settings help is readable without disclosure controls");
+    assert.equal(await page.locator('.settings-section details:not(:has(> summary .disclosure-chevron))').count(), 0);
+    assert.equal(await page.locator('.settings-section :is(.field, .hint) details').count(), 0, "field help stays inline");
+    assert.equal(await page.locator("#engine-options").evaluate(group => group.open), true, "search reveals advanced settings");
+    assert.deepEqual(await page.locator('[data-settings-page="general"] legend').allTextContents(),
+      ["当前下载队列", "新任务默认值", "代理连接", "失败重试", "请求信息", "局域网任务分配"]);
     await search.fill("代理地址");
     await page.locator(".settings-search-result").first().click();
     await page.waitForFunction(() => currentSettingsPage === "general" && document.querySelector(".settings-search-highlight"));
@@ -619,6 +632,7 @@ try {
     await page.waitForFunction(() => !document.querySelector("#settings-form").inert && downloadSettings.proxy === "http://127.0.0.1:7890");
     assert.equal(fixture["/settings/task-defaults"].values.proxy, "http://127.0.0.1:7890", "merged download page saves network defaults");
     assert.equal(fixture["/settings/task-defaults"].values.connections, 16, "merged download page saves transfer defaults together");
+    await page.locator("#request-options").evaluate(node => { node.open = true; });
     assert.equal(await page.locator("#cfg-use-head").isChecked(), false);
     await page.locator("#cfg-use-head").check();
     await page.waitForFunction(() => downloadSettings.useHead === true && !document.querySelector("#settings-form").inert);

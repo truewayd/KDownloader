@@ -88,6 +88,9 @@ try {
     await page.evaluate(() => { refreshAndSchedule(true); scheduleSystemUpdateRefresh(true); });
     await page.waitForFunction(() => !document.getElementById("workspace-limit-action").hidden);
     assert.equal(await page.locator("#workspace-speed").textContent(), "1.0 MiB/s");
+    assert.equal(await page.locator("#workspace-chart").isVisible(), true);
+    assert.equal(await page.locator("#workspace-chart .speed-threshold").getAttribute("d"), "M6 7.00H294");
+    assert.match(await page.locator("#workspace-chart .speed-tip").getAttribute("d"), /294,38.00/);
     const trafficAction = page.locator("#workspace-notice-action");
     const tooltip = "下载速度 1.0 MiB/s · 2 个任务正在下载 · 0 个任务出错 · 查看全部任务";
     assert.equal(await trafficAction.getAttribute("data-tooltip"), tooltip);
@@ -127,6 +130,18 @@ try {
     await page.locator("#workspace-limit-action").focus();
     await page.keyboard.press("Enter");
     assert.equal(await page.evaluate(() => calls.filter(call => call.command === "open_auxiliary").at(-1).args.kind), "settings");
+    await page.evaluate(() => {
+      const start = performance.now() - 90000;
+      workspaceChart.clear();
+      try {
+        for (let second = 0; second <= 90; second++) {
+          Object.defineProperty(performance, "now", { configurable: true, value: () => start + 1000 * second });
+          const rate = second === 90 ? 1 : .85 + .3 * Math.sin(second / 3) + .1 * Math.cos(second * 1.6);
+          workspaceChart.sample("queue", rate * 1048576, 2 * 1048576);
+        }
+      } finally { delete performance.now; }
+    });
+    assert.equal((await page.locator("#workspace-chart .speed-line").getAttribute("d")).split(" L").length, 61);
     await page.screenshot({ path: path.join(screenshots, `${colorScheme}-limit.png`) });
     await page.locator(".sidebar-toggle").click();
     assert.equal(await page.locator("#workspace-limit-action").isVisible(), true);
@@ -143,6 +158,7 @@ try {
     runtimeFail = true;
     await page.evaluate(() => scheduleSystemUpdateRefresh(true));
     await page.waitForFunction(() => document.getElementById("workspace-limit-action").hidden);
+    assert.equal(await page.locator("#workspace-chart .speed-threshold").getAttribute("d"), "");
     assert.equal(await page.locator("#workspace-traffic").isVisible(), true);
     assert.equal(await page.evaluate(() => workspaceUpdateReadFailed), false, "runtime failure is independent of updater state");
     runtimeFail = false;

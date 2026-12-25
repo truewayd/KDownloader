@@ -82,6 +82,14 @@
         // Conditional controls may be hidden (for example, a custom proxy
         // address). Highlight their visible group without changing preferences.
         let target = entry.target;
+        const group = target.closest("details");
+        if (group && !group.open) {
+          // Search needs the final layout immediately for scrolling and focus.
+          group.classList.add("reveal-target");
+          group.open = true;
+          group.getBoundingClientRect();
+          group.classList.remove("reveal-target");
+        }
         while (target && !target.checkVisibility()) target = target.parentElement;
         if (!target?.closest(`[data-settings-page="${entry.page}"]`)) return;
         highlighted = target;

@@ -135,6 +135,13 @@ try {
     await page.waitForFunction(() => fixtureTasks[0].settings.connections === 8 && !taskDetailDrafts.get(1).saving);
     await page.locator('[data-action="resume"]').click();
     await page.waitForFunction(() => taskDetailData?.status === "downloading");
+    await page.evaluate(() => {
+      fixtureTasks[0].downloadSpeed = 4096;
+      fixtureTasks[0].settings.maxSpeedBps = 8192;
+      return loadTaskDetails();
+    });
+    assert.match(await page.locator(".speed-limit").textContent(), /8.0 KiB/);
+    assert.equal(await page.locator("#task-chart .speed-threshold").getAttribute("d"), "M6 7.00H294");
     assert.equal(await page.locator("#task-setting-connections").isDisabled(), true);
     assert.equal(await page.locator("#task-setting-speed").isDisabled(), false);
     await page.evaluate(() => { holdDetailRead = true; loadTaskDetails(); });
@@ -142,6 +149,7 @@ try {
     await page.evaluate(() => { holdDetailRead = false; emitDetailState({ id: 2, open: true, revision: detailState.revision + 1 }); });
     await page.waitForFunction(() => taskDetailData?.id === 2);
     await page.evaluate(() => finishDetailRead());
+    assert.equal(await page.locator("#task-speed-history").isVisible(), false);
     assert.equal(await page.locator("#task-detail-title").textContent(), "Task 2.zip");
     await page.evaluate(() => emitDetailState({ id: 1, open: true, revision: 1 }));
     assert.equal(await page.locator("#task-detail-title").textContent(), "Task 2.zip");

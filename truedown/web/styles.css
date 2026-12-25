@@ -429,12 +429,10 @@ textarea {
 .kd-select {
   height: var(--kd-control-height);
   appearance: none;
-  background-image:
-    linear-gradient(45deg, transparent 50%, var(--kd-muted) 50%),
-    linear-gradient(135deg, var(--kd-muted) 50%, transparent 50%);
-  background-position: calc(100% - 16px) 50%, calc(100% - 11px) 50%;
+  background-image: url("/select-chevron.svg");
+  background-position: right 9px center;
   background-repeat: no-repeat;
-  background-size: 5px 5px, 5px 5px;
+  background-size: 16px 16px;
   padding: 0 30px 0 10px;
 }
 
@@ -1652,28 +1650,40 @@ label {
   background: var(--kd-input);
 }
 
-.advanced-options summary {
-  padding: 11px 12px;
-  color: var(--kd-muted);
-  cursor: pointer;
-  font-size: 12px;
-  font-weight: 700;
-  list-style: none;
+.disclosure { min-width: 0; }
+.disclosure > summary {
+  display: flex; align-items: center; gap: 8px; list-style: none;
+  min-height: var(--kd-control-height); padding: 8px 12px; border-radius: var(--kd-control-radius);
+  font-size: 14px; font-weight: 500; color: var(--kd-text); background: var(--kd-surface-raised);
+  transition: background-color var(--kd-motion-fast) var(--kd-ease-standard);
 }
-
-.advanced-options summary::-webkit-details-marker {
-  display: none;
+.disclosure > summary::-webkit-details-marker { display: none; }
+.disclosure > summary:hover { background: var(--kd-secondary-hover); }
+.disclosure > summary:focus-visible { outline: 2px solid var(--kd-focus); outline-offset: -2px; }
+.disclosure > summary .disclosure-chevron {
+  flex: none; width: 16px; height: 16px; color: var(--kd-muted); margin-inline-start: auto;
+  transform: rotate(-90deg); transition: transform 200ms var(--kd-ease-standard);
 }
-
-.advanced-options summary > .icon {
-  display: inline-block;
-  margin-right: 8px;
-  color: var(--kd-icon);
-  vertical-align: middle;
+.disclosure[open] > summary .disclosure-chevron { transform: rotate(0); }
+.disclosure > .settings-group { padding-block: 16px 4px; }
+@media (prefers-reduced-motion: no-preference) {
+  @supports (interpolate-size: allow-keywords) and selector(details::details-content) {
+    .disclosure::details-content {
+      interpolate-size: allow-keywords; block-size: 0; overflow: clip; opacity: 0;
+      transition: block-size 220ms var(--kd-ease-standard), opacity 160ms ease, content-visibility 220ms allow-discrete;
+    }
+    .disclosure[open]::details-content { block-size: auto; opacity: 1; }
+    .disclosure.reveal-target::details-content { transition: none; }
+  }
+  .kd-select-list { animation: kd-picker-in 140ms var(--kd-ease-standard); }
+  .group-suffix-chip { animation: kd-picker-in 160ms var(--kd-ease-standard); }
+  @keyframes kd-picker-in { from { opacity: 0; translate: 0 -3px; } }
 }
-
-.advanced-options[open] summary > .icon {
-  transform: rotate(90deg);
+@media (prefers-reduced-motion: reduce) {
+  .disclosure > summary, .disclosure > summary .disclosure-chevron { transition: none; }
+}
+@media (forced-colors: active) {
+  .kd-select { appearance: auto; background-image: none; }
 }
 
 .advanced-body {

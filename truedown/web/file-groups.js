@@ -249,7 +249,7 @@ function createSuffixEditor(extensions, identity, { labelID, fallback = false, r
   addSuffix.className = "kd-button secondary suffix-add";
   addSuffix.id = `${identity}-suffix-add`;
   addSuffix.hidden = readOnly;
-  addSuffix.textContent = "+ 后缀";
+  addSuffix.append(KDComponents.createSpriteIcon("/icons.svg#icon-plus"), "添加后缀");
   const template = document.createElement("div");
   template.className = "group-suffix-chip";
   template.innerHTML = `<input class="kd-input" aria-label="文件后缀" placeholder=".ext" autocomplete="off" spellcheck="false"><button type="button" class="kd-icon-button" aria-label="删除后缀" data-tooltip="删除后缀">${iconMarkup("close")}</button>`;

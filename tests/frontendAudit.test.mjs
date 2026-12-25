@@ -290,6 +290,8 @@ function createTaskPageHarness(fetchPage) {
     console: { error() {} },
     URLSearchParams,
     renderTasks: (tasks) => rendered.push(tasks),
+    workspaceChart: { sample() {}, clear() {} },
+    workspaceDownloadLimitBps: 0,
     restoreTaskReturnFocus() {},
     updateMetrics() {},
     updatePagination() {},
@@ -580,7 +582,7 @@ test("TrueDown saves only the current category, excludes duplicates, and retains
     EDITABLE_SETTINGS_PAGES: new Set(["general"]), settingsPanels: () => [],
     downloadSettings: { connections: 16 }, DEFAULT_DOWNLOAD_SETTINGS: { connections: 16 },
     optionalInt: () => 4, parseHeaders() {}, validateSettingsSpeed() {}, renderSettingsCategory() {}, renderSettingsOverview() {}, invalidateSettingRead() {},
-    displaySpeed: () => ({ value: 0, unit: 1048576 }),
+    displaySpeed: () => ({ value: 0, unit: 1048576 }), renderQueueCapacity() {},
     normalizeServerRuntimeSettings: (value) => value,
     requestJSON: (url) => {
       writes.push(url);

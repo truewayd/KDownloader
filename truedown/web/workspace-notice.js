@@ -26,6 +26,7 @@ function refreshWorkspaceLimit() {
 }
 
 function renderWorkspaceLimit() {
+  workspaceChart.setLimit(workspaceDownloadLimitBps);
   const button = document.getElementById("workspace-limit-action");
   if (!button) return;
   const hidden = currentSummary.downloading <= 0 || workspaceDownloadLimitBps <= 0;

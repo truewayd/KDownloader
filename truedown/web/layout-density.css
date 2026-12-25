@@ -61,6 +61,7 @@
 [data-layout-density="compact"] .task-file-cell { gap: var(--density-gap); }
 
 [data-layout-density="compact"] .settings-content {
+  --group-inset: 12px;
   --settings-top-inset: 16px;
   padding-block: var(--settings-top-inset) 20px;
 }

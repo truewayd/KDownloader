@@ -88,7 +88,7 @@ test("a defaults conflict preserves edited controls and adopts unrelated remote 
     EDITABLE_SETTINGS_PAGES: new Set(["general"]), settingsPanels: () => [],
     taskDefaultsRevision: 1, downloadSettings: {}, DEFAULT_DOWNLOAD_SETTINGS: {},
     optionalInt: key => Number(els[key].value), parseHeaders() {}, validateSettingsSpeed() {},
-    invalidateSettingRead() {}, displaySpeed: () => ({ value: 0, unit: 1048576 }),
+    invalidateSettingRead() {}, displaySpeed: () => ({ value: 0, unit: 1048576 }), renderQueueCapacity() {},
     normalizeServerRuntimeSettings: value => value, showToast() {},
     loadServerTaskDefaults: async () => { context.taskDefaultsRevision = 2; },
     renderSettingsCategory() { els.cfgConns.value = "16"; els.cfgTries.value = "9"; },
