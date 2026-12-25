@@ -60,7 +60,8 @@ if (process.argv.includes("--serve")) {
       await page.goto(origin);
       await page.waitForFunction(() => document.getElementById("active-count").textContent === "1");
       assert.equal(await page.locator("[title]").count(), 0, "no native title bubbles remain");
-      assert.equal(await page.locator("#workspace-traffic svg").count(), 3);
+      assert.equal(await page.locator("#workspace-traffic svg.icon").count(), 3);
+      assert.equal(await page.locator("#workspace-traffic svg.speed-chart:visible").count(), 1);
       assert.equal((await page.locator("#workspace-traffic").innerText()).includes("\u4e0b\u8f7d\u4e2d"), false);
       assert.equal(await page.locator("#workspace-speed").innerText(), "4.2 MiB/s");
       const tip = page.locator("#kd-tooltip");
@@ -145,11 +146,13 @@ if (process.argv.includes("--serve")) {
               const speed = node.querySelector("#workspace-speed"), count = node.querySelector(".traffic-count");
               return { overflow: node.scrollWidth > node.clientWidth, clipped: speed.scrollWidth > speed.clientWidth,
                 speedFirst: speed.getBoundingClientRect().right <= count.getBoundingClientRect().left,
-                countVisible: count.checkVisibility(), icons: [...node.querySelectorAll("svg")].filter(icon => icon.checkVisibility()).length };
+                countVisible: count.checkVisibility(), chartVisible: node.querySelector("#workspace-chart").checkVisibility(),
+                icons: [...node.querySelectorAll("svg.icon")].filter(icon => icon.checkVisibility()).length };
             });
             assert.equal(geometry.overflow, false, `${scenario}/${mode}: traffic overflow`);
             assert.equal(geometry.clipped, false, `${scenario}/${mode}: speed must fit`);
             assert.equal(geometry.countVisible, mode === "expanded");
+            assert.equal(geometry.chartVisible, mode === "expanded", `${scenario}/${mode}: speed chart visibility`);
             assert.equal(geometry.icons, mode === "expanded" ? 3 : 0);
             if (mode === "expanded") assert.equal(geometry.speedFirst, true);
           } else if (scenario !== "idle") {
