@@ -15,6 +15,8 @@ const HISTORY_STORE = "records";
 const IMPORT_STORE = "importRecords";
 const IMPORT_META_STORE = "importSessions";
 const ACTIVE_GENERATION_ID = "__active_generation__";
+const BUCKETS_ID = "__relay_buckets__";
+const DIRTY_ID = "__relay_dirty__";
 const HISTORY_SCHEMA_VERSION = 2;
 const HISTORY_STATUSES = new Set(["complete", "partial", "empty"]);
 const HANDLED_STATUSES = new Set(["complete", "empty"]);
@@ -172,7 +174,7 @@ function normalizedIsoTimestamp(value, label) {
 }
 
 function normalizedImportSessionId(value) {
-  if (typeof value !== "string" || !value || value === ACTIVE_GENERATION_ID
+  if (typeof value !== "string" || !value || [ACTIVE_GENERATION_ID, BUCKETS_ID, DIRTY_ID].includes(value)
       || value.length > 128 || /[\0-\x1f\x7f]/.test(value)) {
     throw new Error("Invalid import session id");
   }
@@ -646,6 +648,7 @@ async function mergeStagedHistory(transaction, meta, pointer) {
     }
     processed += records.length;
     const additions = await missingRows(live, prefix, records);
+    journalIdentities(transaction, pointer, additions);
     queueHistoryRows(transaction, pointer, additions);
     additions.forEach(record => {
       live.add(generation ? { sessionId: generation, ...record } : record);
@@ -692,6 +695,7 @@ async function finishImport(sessionId, clear) {
         store.put(committed);
         const pointer = revisedActivePointer(active, sessionId, now);
         resetSyncScan(transaction, pointer, clear);
+        resetRelayIndex(transaction, pointer);
         if (!generation) pointer.legacyRetiredAtMs = now;
         store.put(pointer);
         return { generation: sessionId, retired: true, summary: committed.summary };
@@ -945,59 +949,7 @@ export async function markDownloaded(recordOrService, userId, postId, source) {
       ? recordOrService
       : { service: recordOrService, userId, postId, source, status: "complete" }
   );
-  const db = await openHistoryDB();
-  const transaction = db.transaction(
-    [IMPORT_META_STORE, IMPORT_STORE, HISTORY_STORE],
-    "readwrite"
-  );
-  const metaStore = transaction.objectStore(IMPORT_META_STORE);
-  const metaRequest = metaStore.get(ACTIVE_GENERATION_ID);
-  metaRequest.onsuccess = () => {
-    const activePointer = metaRequest.result || null;
-    const generation = activePointer?.generation || null;
-    const pointer = revisedActivePointer(activePointer, generation);
-    queueHistoryRows(transaction, pointer, [record]);
-    metaStore.put(pointer);
-    if (!generation) {
-      transaction.objectStore(HISTORY_STORE).put(record);
-      return;
-    }
-    const store = transaction.objectStore(IMPORT_STORE);
-    const existingRequest = store.get(generationKey(
-      generation,
-      record.service,
-      record.userId,
-      record.postId,
-      record.source
-    ));
-    const generationMetaRequest = metaStore.get(generation);
-    let existing;
-    let generationMeta;
-    let pending = 2;
-    const finalize = () => {
-      pending--;
-      if (pending > 0) return;
-      store.put({ sessionId: generation, ...record });
-      if (!generationMeta) return;
-      generationMeta.receivedRecords = Math.max(
-        0,
-        Number(generationMeta.receivedRecords || 0) + (existing ? 0 : 1)
-      );
-      generationMeta.receivedBytes = Math.max(
-        2,
-        Number(generationMeta.receivedBytes || 2) +
-          estimateRecordBytes(record) -
-          (existing ? estimateRecordBytes(existing) : 0)
-      );
-      generationMeta.updatedAtMs = Date.now();
-      metaStore.put(generationMeta);
-    };
-    existingRequest.onsuccess = () => { existing = existingRequest.result; finalize(); };
-    generationMetaRequest.onsuccess = () => { generationMeta = generationMetaRequest.result; finalize(); };
-  };
-  await transactionToPromise(transaction);
-  await safeIncrementStorageVersion();
-  if (metaRequest.result?.sync) await wakeHistorySync();
+  await markMultipleDownloaded([record]);
   return record;
 }
 
@@ -1033,6 +985,20 @@ export async function markMultipleDownloaded(items = []) {
     metaStore.put(pointer);
     if (!generation) {
       const store = transaction.objectStore(HISTORY_STORE);
+      if (pointer.relayIndex) {
+        const additions = [];
+        let remaining = records.length;
+        for (const row of records) {
+          const check = store.getKey(recordKey(row));
+          check.onsuccess = () => {
+            if (check.result === undefined) additions.push(row);
+            if (!--remaining && additions.length) {
+              journalIdentities(transaction, pointer, additions);
+              metaStore.put(pointer);
+            }
+          };
+        }
+      }
       for (const record of records) store.put(record);
       return;
     }
@@ -1046,6 +1012,10 @@ export async function markMultipleDownloaded(items = []) {
       if (pending > 0) return;
       let addedRecords = 0;
       let byteDelta = 0;
+      if (pointer.relayIndex) {
+        journalIdentities(transaction, pointer, records.filter((_, i) => !existingRecords[i]));
+        metaStore.put(pointer);
+      }
       records.forEach((record, index) => {
         const existing = existingRecords[index];
         if (!existing) addedRecords++;
@@ -1092,6 +1062,31 @@ export async function markMultipleDownloaded(items = []) {
 // a local outbox, outside every live or staged history generation.
 const syncRange = () => generationRange(ACTIVE_GENERATION_ID);
 
+// Reserved sessions let the index, history and outbox commit together.
+function relayScope(sync) {
+  return JSON.stringify([sync.origin, sync.epoch, sync.keys.keyId]);
+}
+
+function resetRelayIndex(tx, pointer) {
+  const store = tx.objectStore(IMPORT_STORE);
+  store.delete(generationRange(BUCKETS_ID));
+  store.delete(generationRange(DIRTY_ID));
+  delete pointer.relayIndex;
+  if (pointer.sync?.keys) {
+    pointer.relayIndex = { scope: relayScope(pointer.sync), revision: 0, indexed: 0, built: false };
+  }
+}
+
+function journalIdentities(tx, pointer, records, ids) {
+  const index = pointer.relayIndex;
+  if (!index || !records.length) return;
+  const store = tx.objectStore(IMPORT_STORE);
+  for (let i = 0; i < records.length; i += HISTORY_SYNC_LIMIT) {
+    store.put({ sessionId: DIRTY_ID, source: "", service: ++index.revision, userId: "", postId: "",
+      keys: records.slice(i, i + HISTORY_SYNC_LIMIT).map(recordKey), ids: ids?.slice(i, i + HISTORY_SYNC_LIMIT) });
+  }
+}
+
 function queueHistoryRows(transaction, pointer, records) {
   if (!pointer.sync) return;
   const outbox = transaction.objectStore(IMPORT_STORE);
@@ -1106,7 +1101,11 @@ function resetSyncScan(transaction, pointer, clear) {
   if (clear) {
     delete pointer.sync;
     pointer.syncProvider = "off";
-  } else Object.assign(pointer.sync, { id: createSessionId(), after: null, seeded: false, sent: 0, received: 0 });
+  } else {
+    delete pointer.sync.replay;
+    delete pointer.sync.compare;
+    Object.assign(pointer.sync, { id: createSessionId(), after: null, seeded: false, sent: 0, received: 0 });
+  }
 }
 
 async function wakeHistorySync() {
@@ -1127,7 +1126,7 @@ export async function readHistorySelection(withCount = false) {
   const sync = pointer?.sync;
   if (sync && withCount) {
     sync.pending = await requestToPromise(tx.objectStore(IMPORT_STORE).count(syncRange()));
-    if (!sync.seeded) {
+    if (!sync.seeded && !sync.compare && !sync.replay) {
       const store = tx.objectStore(pointer.generation ? IMPORT_STORE : HISTORY_STORE);
       sync.remaining = await requestToPromise(store.count(seedRange(pointer.generation, sync.after)));
     }
@@ -1143,7 +1142,27 @@ export async function setHistorySync(config, expectedId, provider = "off") {
     if (expectedId !== undefined && (pointer.sync?.id || null) !== expectedId) throw Error("Sync settings changed");
     resetSyncScan(tx, pointer, true);
     pointer.syncProvider = config ? "relay" : provider;
-    if (config) pointer.sync = { ...config, id: createSessionId(), after: null, seeded: false, cursor: 0 };
+    if (config) {
+      const { tip, ...connection } = config;
+      pointer.sync = { ...connection, id: createSessionId(), after: null, seeded: false, cursor: 0 };
+      const index = pointer.relayIndex;
+      if (!config.keys || !index?.built || index.scope !== relayScope(config)) {
+        resetRelayIndex(tx, pointer);
+      } else {
+        const { checkpoint, indexed, revision } = index;
+        const clean = checkpoint && checkpoint.revision === indexed && Number.isSafeInteger(tip);
+        if (clean && tip >= checkpoint.tip && indexed === revision) {
+          // An epoch is append-only. Resume after the last verified sequence.
+          const more = tip > checkpoint.tip;
+          Object.assign(pointer.sync, { seeded: true, cursor: checkpoint.tip, more, lastSuccess: more ? 0 : Date.now() });
+        } else if (clean && tip === checkpoint.tip) {
+          pointer.sync.replay = { after: indexed, through: revision };
+          pointer.sync.cursor = tip;
+        } else if (tip > 0) {
+          pointer.sync.compare = true;
+        }
+      }
+    }
     store.put(pointer);
   });
 }
@@ -1161,6 +1180,8 @@ export async function nextHistoryBatch() {
   if (!sync) return null;
   const { generation } = pointer;
   const seed = !sync.seeded;
+  if (seed && sync.replay) return { sync, records: [], tickets: [] };
+  if (seed && sync.compare) return { sync, compare: true, records: [], tickets: [] };
   const range = seed ? seedRange(generation, sync.after) : syncRange();
   const store = tx.objectStore(seed && !generation ? HISTORY_STORE : IMPORT_STORE);
   const rows = await requestToPromise(store.getAll(range, HISTORY_SYNC_LIMIT + 1));
@@ -1178,12 +1199,70 @@ export async function nextHistoryBatch() {
   return { sync, records, tickets, after, more: rows.length > records.length };
 }
 
+// A packed bucket stores [HMAC, history key] pairs. The digest in the
+// primary key lets us compare all buckets without reading their contents.
+export async function relayIndexState(id) {
+  return runImportTransaction([IMPORT_META_STORE, IMPORT_STORE], async tx => {
+    const meta = tx.objectStore(IMPORT_META_STORE);
+    const pointer = await requestToPromise(meta.get(ACTIVE_GENERATION_ID));
+    if (pointer?.sync?.id !== id) throw Error("changed");
+    if (!pointer.relayIndex) {
+      resetRelayIndex(tx, pointer);
+      meta.put(pointer);
+    }
+    const keys = await requestToPromise(tx.objectStore(IMPORT_STORE).getAllKeys(generationRange(BUCKETS_ID)));
+    return { ...pointer.relayIndex, hashes: new Map(keys.map(key => [key[2], key[3]])) };
+  });
+}
+
+async function readIndexRows(id, operation) {
+  const db = await openHistoryDB();
+  const tx = db.transaction([IMPORT_META_STORE, IMPORT_STORE], "readonly");
+  const pointer = await requestToPromise(tx.objectStore(IMPORT_META_STORE).get(ACTIVE_GENERATION_ID));
+  if (pointer?.sync?.id !== id) throw Error("changed");
+  return operation(tx.objectStore(IMPORT_STORE));
+}
+
+const dirtyRange = (after, through) => IDBKeyRange.bound([DIRTY_ID, "", after + 1], [DIRTY_ID, "", through, []]);
+
+export function relayJournalPage(id, after, through) {
+  return readIndexRows(id, store => requestToPromise(store.getAll(dirtyRange(after, through), 8)));
+}
+
+export function readRelayBuckets(id, hashes) {
+  return readIndexRows(id, async store => {
+    const rows = await Promise.all([...hashes].map(([bucket, hash]) =>
+      requestToPromise(store.get([BUCKETS_ID, "", bucket, hash, ""]))));
+    return new Map(rows.map(row => [row.service, new Map(row.entries)]));
+  });
+}
+
+export function commitRelayIndex(id, state, updates) {
+  return runImportTransaction([IMPORT_META_STORE, IMPORT_STORE], async tx => {
+    const meta = tx.objectStore(IMPORT_META_STORE);
+    const pointer = await requestToPromise(meta.get(ACTIVE_GENERATION_ID));
+    const index = pointer?.relayIndex;
+    if (pointer?.sync?.id !== id || index?.indexed !== state.indexed || index.built !== state.built) throw Error("changed");
+    const store = tx.objectStore(IMPORT_STORE);
+    for (const [bucket, { hash, entries }] of updates) {
+      const previous = state.hashes.get(bucket);
+      if (previous) store.delete([BUCKETS_ID, "", bucket, previous, ""]);
+      store.put({ sessionId: BUCKETS_ID, source: "", service: bucket, userId: hash, postId: "", entries });
+    }
+    // Writes during WebCrypto work have higher revisions and stay journaled.
+    if (state.revision > state.indexed) store.delete(dirtyRange(state.indexed, state.revision));
+    index.indexed = state.revision;
+    index.built = true;
+    meta.put(pointer);
+  });
+}
+
 // Read keys only. Concurrent local additions also enter the transactional outbox.
 export async function historyKeyPage(id, after) {
   const db = await openHistoryDB();
   const tx = db.transaction([IMPORT_META_STORE, IMPORT_STORE, HISTORY_STORE], "readonly");
   const pointer = await requestToPromise(tx.objectStore(IMPORT_META_STORE).get(ACTIVE_GENERATION_ID));
-  if (pointer?.sync?.id !== id || pointer.sync.seeded) throw Error("changed");
+  if (pointer?.sync?.id !== id) throw Error("changed");
   const { generation } = pointer;
   const store = tx.objectStore(generation ? IMPORT_STORE : HISTORY_STORE);
   const keys = await requestToPromise(store.getAllKeys(seedRange(generation, after), HISTORY_PAGE_SIZE));
@@ -1223,13 +1302,15 @@ export async function commitHistoryBatch(batch, response) {
   }
   let cursor = batch.fetchOnly ? 0 : snapshot.cursor;
   const changes = new Map();
-  for (const change of response.changes) {
+  const identities = new Map();
+  for (const [i, change] of response.changes.entries()) {
     if (!Number.isSafeInteger(change.seq) || change.seq <= cursor) throw Error("Invalid sync cursor");
     cursor = change.seq;
     const row = normalizeHistoryRecord(change.record, { strict: true });
     const key = JSON.stringify(recordKey(row));
     if (changes.has(key)) throw Error("Duplicate sync identity");
     changes.set(key, row);
+    if (batch.incoming && key === JSON.stringify(recordKey(change.record))) identities.set(row, batch.incoming[i]);
   }
   if (!batch.fetchOnly) {
     if (!Number.isSafeInteger(response.cursor) || response.cursor < cursor ||
@@ -1248,6 +1329,22 @@ export async function commitHistoryBatch(batch, response) {
     const prefix = generation ? [generation] : [];
     const rows = [...changes.values()].sort((a, b) => compareCompoundKeys(recordKey(a), recordKey(b)));
     const additions = await missingRows(live, prefix, rows, batch.fetchOnly);
+    if (!pointer.relayIndex && sync.keys) resetRelayIndex(tx, pointer);
+    const index = pointer.relayIndex;
+    if (index && !sync.seeded && !batch.fetchOnly && !index.built && batch.sealed) {
+      // Reuse authenticated IDs during a fresh seed, including an empty-device pull.
+      if (!sync.after) index.seeding = true;
+      if (index.seeding) {
+        journalIdentities(tx, pointer, records, batch.sealed.map(row => row.id));
+        if (!batch.more) {
+          index.built = true;
+          delete index.seeding;
+        }
+      }
+    }
+    if (index && additions.length) {
+      journalIdentities(tx, pointer, additions, additions.map(row => identities.get(row)));
+    }
     let added = 0, bytes = 0;
     await Promise.all(additions.map(async row => {
       const write = live.add(generation ? { sessionId: generation, ...row } : row);
@@ -1288,6 +1385,8 @@ export async function commitHistoryBatch(batch, response) {
       }));
     }
     if (!sync.seeded && !batch.fetchOnly) {
+      delete sync.compare;
+      delete sync.replay;
       sync.after = batch.more ? batch.after : null;
       sync.seeded = !batch.more;
     }
@@ -1297,9 +1396,12 @@ export async function commitHistoryBatch(batch, response) {
     sync.sent = (continuing ? sync.sent || 0 : 0) + records.length;
     sync.received = (continuing ? sync.received || 0 : 0) + rows.length;
     Object.assign(sync, { cursor: batch.fetchOnly ? sync.cursor : cursor, error: "", failures: 0, retryAt: 0, more });
-    if (!more) sync.lastSuccess = Date.now();
+    if (!more) {
+      sync.lastSuccess = Date.now();
+      if (index) index.checkpoint = { tip: cursor, revision: index.revision };
+    }
     meta.put(added ? revisedActivePointer(pointer) : pointer);
-    return { added, more };
+    return index && (!index.built || index.indexed !== index.revision) ? { added, more, indexPending: true } : { added, more };
   });
   if (result?.added) await safeIncrementStorageVersion();
   return result;

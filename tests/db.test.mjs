@@ -457,6 +457,141 @@ test("local choice survives imports and blocks Gist when Relay is selected or co
   assert.equal((await db.getHistoryStats()).records, 1);
 });
 
+test("Relay checkpoint handles offline additions, peer changes, failed uploads and a fresh vault", async t => {
+  globalThis.indexedDB = new FakeIndexedDB();
+  globalThis.IDBKeyRange = FakeKeyRange;
+  globalThis.chrome = createChromeMock();
+  chrome.alarms.clear = async () => {};
+  chrome.permissions = { contains: async () => true };
+  const sync = await import("../background/historySync.js");
+  const db = await import("../background/db.js");
+  const { sealHistory } = await import("../background/historyCrypto.js");
+  const { default: worker } = await import("../sync-worker/worker.js");
+  const { createHash } = await import("node:crypto");
+  const { DatabaseSync } = await import("node:sqlite");
+  const sql = new DatabaseSync(":memory:");
+  t.after(() => sql.close());
+  sql.exec(await readFile(path.join(root, "sync-worker/schema.sql"), "utf8"));
+  const hash = value => createHash("sha256").update(value).digest("hex");
+  const recovery = "kd2-" + "1".repeat(64);
+  const keyId = hash("KDownloader/v2/key/" + recovery);
+  const env = {
+    DEVICE_KEYS: JSON.stringify({ [hash(cloud.token)]: { vault: "test", keyId } }),
+    DB: {
+      prepare: query => ({ bind: (...params) => () => ({ results: sql.prepare(query).all(...params) }) }),
+      batch: statements => statements.map(f => f()),
+    },
+  };
+  const calls = [];
+  let fail = false;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const body = options.body && JSON.parse(options.body);
+    calls.push(body?.op || "probe");
+    if (fail && body?.records?.length) return new Response(null, { status: 503 });
+    return worker.fetch(new Request(url, options), env);
+  });
+  const reconnect = async () => {
+    await sync.selectHistoryProvider("relay");
+    calls.length = 0;
+    const status = await sync.connectHistorySync({ ...cloud, recovery });
+    if (!status.seeded || status.more || status.pending) return sync.runHistorySync(true);
+    return status;
+  };
+  const verifyHashes = async () => {
+    const { id } = await db.readHistorySync();
+    const index = await db.relayIndexState(id);
+    assert.equal(index.indexed, index.revision);
+    assert.equal(index.checkpoint.revision, index.revision);
+    const ids = sql.prepare("SELECT identity FROM history ORDER BY identity").all().map(r => r.identity);
+    const buckets = new Set(ids.map(id => id.slice(0, 2)));
+    assert.equal(index.hashes.size, buckets.size);
+    for (const b of buckets) assert.equal(index.hashes.get(b), hash(ids.filter(id => id.startsWith(b)).join("")));
+  };
+  await db.clearDB();
+  const posts = Array.from({ length: 20 }, (_, i) => record({ postId: String(i) }));
+  await db.importDB(importPayload(posts));
+  assert.ok((await reconnect()).lastSuccess);
+  assert.deepEqual(calls, ["probe", "sync"]);
+  await verifyHashes();
+  const peer = await db.readHistorySync();
+  const addPeer = async postId => {
+    const [row] = await sealHistory(peer, [record({ postId })]);
+    sql.prepare("INSERT INTO history(vault,identity,record) VALUES('test',?,?)").run(row.id, JSON.stringify(row));
+  };
+  await sync.disconnectHistorySync();
+  assert.equal(await db.readHistorySync(), null);
+  await db.markDownloaded({ ...posts[0], status: "partial" });
+  assert.ok((await reconnect()).seeded);
+  assert.deepEqual(calls, ["probe"]);
+  await sync.disconnectHistorySync();
+  await db.markMultipleDownloaded([posts[2], record({ postId: "local" })]);
+  fail = true;
+  assert.equal((await reconnect()).error, "network");
+  await sync.disconnectHistorySync();
+  fail = false;
+  assert.ok((await reconnect()).lastSuccess);
+  assert.deepEqual(calls, ["probe", "sync"]);
+  await verifyHashes();
+  await sync.disconnectHistorySync();
+  await addPeer("peer");
+  await reconnect();
+  assert.deepEqual(calls, ["probe", "sync"]);
+  await verifyHashes();
+  await sync.disconnectHistorySync();
+  await addPeer("peer2");
+  await db.importDB(importPayload([posts[4], record({ postId: "import" })]));
+  await reconnect();
+  assert.deepEqual(calls, ["probe", "summary", "ids", "fetch", "sync"]);
+  await verifyHashes();
+  assert.equal((await db.getHistoryStats()).records, 24);
+  assert.equal(await db.getDownloadedStatus("patreon", "creator-1", "0", "default"), "partial");
+  assert.ok(!(await db.exportDB()).includes(keyId));
+  await sync.disconnectHistorySync();
+  await db.clearDB();
+  await reconnect();
+  assert.deepEqual(calls, ["probe", "sync"]);
+  assert.equal((await db.getHistoryStats()).records, 24);
+  await verifyHashes();
+  await sync.disconnectHistorySync();
+  sql.exec("UPDATE epoch SET value='another'; DELETE FROM history");
+  await reconnect();
+  assert.deepEqual(calls, ["probe", "sync"]);
+  await verifyHashes();
+  await db.clearDB();
+});
+
+test("Relay journal preserves writes during indexing and binds checkpoints to origin, key and epoch", async () => {
+  const db = await loadDBModule();
+  const config = { ...cloud, keys: { keyId: "key1" }, tip: 0 };
+  await db.setHistorySync(config);
+  await db.markDownloaded(record());
+  const { id } = await db.readHistorySync();
+  const snapshot = await db.relayIndexState(id);
+  assert.equal(snapshot.revision, 1);
+  await db.markDownloaded(record({ postId: "later" }));
+  await db.commitRelayIndex(id, snapshot, new Map());
+  const next = await db.relayIndexState(id);
+  assert.equal(next.indexed, 1);
+  assert.equal(next.revision, 2);
+  assert.equal((await db.relayJournalPage(id, 1, 2))[0].keys[0][3], "later");
+  await db.setHistorySync(null);
+  await assert.rejects(db.commitRelayIndex(id, next, new Map()), /changed/);
+  for (const changed of [{ origin: "https://another.example" }, { epoch: "other" }, { keys: { keyId: "key2" } }]) {
+    await db.setHistorySync(config);
+    const batch = await db.nextHistoryBatch();
+    await db.commitHistoryBatch(batch, page([], 2));
+    const state = await db.relayIndexState(batch.sync.id);
+    await db.commitRelayIndex(batch.sync.id, state, new Map());
+    await db.setHistorySync(null);
+    await db.setHistorySync({ ...config, tip: 2, ...changed });
+    assert.equal((await db.readHistorySync()).seeded, false);
+    assert.equal((await db.relayIndexState((await db.readHistorySync()).id)).built, false);
+  }
+  for (const reserved of ["__relay_buckets__", "__relay_dirty__"]) {
+    await assert.rejects(db.abortImportSession(reserved), /Invalid import session/);
+  }
+});
+
 test("Relay progress survives imports and queues just the new identities", async () => {
   const db = await loadDBModule();
   await db.importDB(importPayload(Array.from({ length: 770 }, (_, i) => record({ postId: String(i) }))));

@@ -514,7 +514,7 @@ async function cloudAction(action) {
     $("cloud-status").textContent = t("cloudBusy");
     if (action !== "disconnect") renderSyncProgress({ connecting: true });
     let { status } = await sendMessage({ action: "historySync." + action, config }, 22000, { retries: 0 });
-    if (action === "connect") {
+    if (action === "connect" && (!status.seeded || status.pending || status.more)) {
       renderCloud(status);
       clearTimeout(cloudTimer);
       ({ status } = await sendMessage({ action: "historySync.run" }, 22000, { retries: 0 }));

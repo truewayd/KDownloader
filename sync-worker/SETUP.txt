@@ -66,5 +66,8 @@ Run these commands from sync-worker with Wrangler 4 and Node 24.
 
 No Cloudflare account credentials belong in the extension. Do not commit
 device tokens, bindings, private configuration or local test profiles.
-Disconnect clears the local sync token, derived keys and cursor. Chrome site access can
-also be revoked separately in the extension's browser permissions.
+Disconnect clears the local sync token, derived keys and active cursor.
+KDownloader 4.1 keeps a local identity index, offline additions and the
+last completed checkpoint for reconnecting to the same vault. Clearing
+history removes the cache. Chrome site access can also be revoked
+separately in the extension's browser permissions.
