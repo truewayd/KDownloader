@@ -285,17 +285,36 @@
           <svg class="kd-icon"><use href="shared/icons.svg#icon-cloud"></use></svg>
           <h2 data-i18n="cloudHistory">History sync</h2>
         </div>
-        <div class="form-grid two">
+        <label class="field">
+          <span data-i18n="syncProvider">Sync method on this device</span>
+          <select id="sync-provider" class="kd-select">
+            <option value="off" data-i18n="syncDisabled">Off</option>
+            <option value="gist">GitHub Gist</option>
+            <option value="relay">Relay</option>
+          </select>
+        </label>
+        <div id="relay-fields" class="form-grid two sync-fields kd-hidden">
           <p class="field-help field-span-all" data-i18n="cloudHelp">Your device encrypts history before upload. Back up the shared recovery key separately.</p>
-          <label class="field">
-            <span data-i18n="cloudServer">Worker URL</span>
-            <input id="cloud-origin" class="kd-input" type="url" maxlength="256" spellcheck="false" placeholder="https://sync.example.workers.dev">
+          <a id="relay-setup" class="field-help field-span-all" href="https://github.com/truewayd/KDownloader#relay" target="_blank" rel="noopener noreferrer" data-i18n="relaySetup">Relay setup and API</a>
+          <div class="kd-segmented field-span-all" id="relay-entry" role="group" aria-label="Relay setup" data-i18n-aria-label="relayEntry">
+            <button type="button" class="kd-segment is-active" id="relay-use-code" data-value="code" aria-pressed="true" data-i18n="relayUseCode">Import code</button>
+            <button type="button" class="kd-segment" id="relay-use-manual" data-value="manual" aria-pressed="false" data-i18n="relayUseManual">Manual entry</button>
+          </div>
+          <label class="field field-span-all" id="relay-code-field">
+            <span data-i18n="relayCode">Relay import code</span>
+            <input id="relay-code" class="kd-input" type="password" placeholder="kdr-…" autocomplete="off" spellcheck="false" aria-describedby="relay-code-help relay-code-preview">
+            <span id="relay-code-help" class="field-help" data-i18n="relayCodeHelp">Keep this code private. It includes the device token and recovery key.</span>
+            <span id="relay-code-preview" class="field-help kd-selectable" role="status"></span>
           </label>
-          <label class="field" id="cloud-credential">
+          <label class="field kd-hidden" id="cloud-origin-field">
+            <span data-i18n="cloudServer">Relay URL</span>
+            <input id="cloud-origin" class="kd-input" type="url" maxlength="256" spellcheck="false" placeholder="https://relay.example.com">
+          </label>
+          <label class="field kd-hidden" id="cloud-credential">
             <span data-i18n="cloudToken">Device token</span>
             <input id="cloud-token" class="kd-input" type="password" maxlength="64" autocomplete="off" spellcheck="false">
           </label>
-          <label class="field field-span-all" id="cloud-key-field">
+          <label class="field field-span-all kd-hidden" id="cloud-key-field">
             <span data-i18n="cloudKey">Shared recovery key</span>
             <input id="cloud-key" class="kd-input" type="password" maxlength="68" autocomplete="off" spellcheck="false">
           </label>
@@ -303,7 +322,8 @@
             <span id="cloud-status" role="status" aria-live="polite"></span>
           </div>
           <div class="button-row">
-            <button type="button" id="cloud-connect" class="kd-button secondary">
+            <button type="button" id="relay-copy-code" class="kd-button secondary kd-hidden" data-i18n="relayCopyCode">Copy device import code</button>
+            <button type="button" id="cloud-connect" class="kd-button secondary" disabled>
               <span data-i18n="cloudConnect">Connect and sync</span>
             </button>
             <button type="button" id="cloud-disconnect" class="kd-button secondary kd-hidden">
@@ -315,18 +335,8 @@
             </button>
           </div>
         </div>
-      </article>
-
-      <article class="kd-panel panel-wide">
-        <div class="kd-panel-heading">
-          <svg class="kd-icon"><use href="shared/icons.svg#icon-cloud"></use></svg>
-          <h2 data-i18n="gistSyncTitle">GitHub Gist Sync</h2>
-        </div>
-        <div class="form-grid two">
-          <label class="field field-inline field-span-all">
-            <input type="checkbox" id="gist-enabled" class="kd-toggle">
-            <span data-i18n="gistSyncEnable">Enable GitHub Gist Sync</span>
-          </label>
+        <div id="gist-fields" class="form-grid two sync-fields kd-hidden">
+          <p class="field-help field-span-all" data-i18n="gistHelp">Manual, unencrypted backup. Leave the Gist ID blank to create a new Gist on upload.</p>
           <label class="field">
             <span data-i18n="tokenLabel">Token</span>
             <input id="gist-token" type="password" class="kd-input" maxlength="4096" autocomplete="off" spellcheck="false">
@@ -348,6 +358,12 @@
               <svg class="kd-button-icon"><use href="shared/icons.svg#icon-upload"></use></svg>
               <span data-i18n="uploadAction">Upload</span>
             </button>
+          </div>
+        </div>
+        <div id="sync-progress" class="kd-sync-progress kd-hidden" aria-hidden="true">
+          <span id="sync-progress-label" role="status"></span>
+          <div class="kd-progress-track" role="progressbar" aria-labelledby="sync-progress-label" aria-valuemin="0" aria-valuemax="100">
+            <div class="kd-progress-fill"></div>
           </div>
         </div>
       </article>
@@ -390,6 +406,7 @@
   <script src="shared/i18n.js"></script>
   <script src="shared/components.js"></script>
   <script src="shared/ui.js"></script>
+  <script src="shared/relay-code.js"></script>
   <script src="settings.js"></script>
 </body>
 </html>

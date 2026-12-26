@@ -10,7 +10,7 @@ This repository is a monorepo containing KDownloader and TrueDown. KDownloader i
 
 ```text
 background/             MV3 service-worker modules and RPC handlers
-sync-worker/            optional self-hosted Cloudflare history sync API and D1 schema
+sync-worker/            Relay v2 API and optional Cloudflare reference implementation
 content/                site actions, shared content helpers/UI, route watcher
 shared/                 canonical UI component runtime, i18n, page primitives, icons
 popup/                  minimal daily-use popup and search helper
@@ -33,6 +33,10 @@ Read the [KDownloader extension contract](docs/kdownloader-agent-contract.md) be
 History source identities must never fork beyond exactly two namespaces (`default` and `coomerfans`). History file imports and Gist downloads only add missing post identities. Preserve local records on conflict and keep explicit history clearing separate.
 
 History sync is optional and end-to-end encrypted. Request only the selected HTTPS origin at connection time. Keep device tokens, recovery keys and deployment IDs outside distributable files. Validate the Worker protocol with `node --test tests/historySync.test.mjs tests/db.test.mjs`. Deploy Workers independently of extension releases from a directory without private files.
+
+History sync uses a device-local choice of off, manual plaintext Gist or encrypted Relay. Enforce the choice in privileged handlers. A connected Relay takes priority over the legacy Gist flag. Keep `sync-worker/` independently deployable from the Cloudflare button and check protocol limits against the client.
+
+Treat `kdr-` import codes as secrets. Keep import and generation local and preserve the manual Relay connection path. Verify client and offline generator compatibility with `node --test tests/relayCode.test.mjs`.
 
 ## TrueDown Runtime
 

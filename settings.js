@@ -364,8 +364,77 @@ async function importWatchList(file) {
 
 let cloudTimer;
 let cloudRequest = 0;
+const renderSyncProgress = KDUI.createSyncProgress($("sync-progress"));
+let relayEntry = "code";
+let relayPreview = null;
+let previewRevision = 0;
+
+function clearRelayCode() {
+  previewRevision++;
+  relayPreview = null;
+  $("relay-code").value = "";
+  $("relay-code").removeAttribute("aria-invalid");
+  $("relay-code-preview").textContent = "";
+}
+
+function renderRelayEntry(connected) {
+  const manual = relayEntry === "manual";
+  KDUI.setSegmentedValue([$("relay-use-code"), $("relay-use-manual")], relayEntry);
+  $("relay-entry").classList.toggle("kd-hidden", connected);
+  $("relay-code-field").classList.toggle("kd-hidden", connected || manual);
+  $("cloud-origin-field").classList.toggle("kd-hidden", !connected && !manual);
+  for (const id of ["cloud-credential", "cloud-key-field", "relay-copy-code"]) {
+    $(id).classList.toggle("kd-hidden", connected || !manual);
+  }
+  $("cloud-connect").classList.toggle("kd-hidden", connected);
+  $("cloud-connect").disabled = !manual && !relayPreview;
+}
+
+async function previewRelayCode() {
+  const revision = ++previewRevision;
+  const code = $("relay-code").value.trim();
+  const preview = $("relay-code-preview");
+  relayPreview = null;
+  $("cloud-connect").disabled = true;
+  preview.textContent = "";
+  $("relay-code").removeAttribute("aria-invalid");
+  if (!code) return;
+  try {
+    const config = await KDRelayCode.decode(code);
+    if (revision !== previewRevision) return;
+    relayPreview = { code, config };
+    preview.dataset.error = "false";
+    preview.textContent = t("relayConfirmOrigin", [config.origin]);
+    $("cloud-connect").disabled = false;
+  } catch {
+    if (revision !== previewRevision) return;
+    $("relay-code").setAttribute("aria-invalid", "true");
+    preview.dataset.error = "true";
+    preview.textContent = t("relayCodeInvalid");
+  }
+}
+
+function relayConfig() {
+  if (relayEntry === "manual") {
+    return KDRelayCode.validate($("cloud-origin").value.trim(), $("cloud-token").value.trim(), $("cloud-key").value.trim());
+  }
+  if (!relayPreview || relayPreview.code !== $("relay-code").value.trim()) throw Error("code");
+  return relayPreview.config;
+}
+
+async function copyRelayCode() {
+  try {
+    const code = await KDRelayCode.encode(relayConfig());
+    await navigator.clipboard.writeText(code);
+    showToast(t("relayCodeCopied"));
+  } catch (error) {
+    showToast(["key", "invalid"].includes(error.message) ? cloudError(error.message) : t("relayCopyFailed"), "error");
+  }
+}
 
 function cloudError(code) {
+  if (code === "code") return t("relayCodeInvalid");
+  if (code === "changed" || code === "busy") return t("syncConflict");
   if (code === "key") return t("cloudWrongKey");
   if (code === "integrity") return t("cloudIntegrity");
   const keys = { invalid: "cloudInvalid", auth: "cloudAuth", permission: "cloudPermission", epoch: "cloudEpoch" };
@@ -375,9 +444,20 @@ function cloudError(code) {
 function renderCloud(status) {
   clearTimeout(cloudTimer);
   const connected = status.enabled;
+  setValue("sync-provider", status.provider);
+  $("sync-provider").disabled = connected || !!status.gistStage;
+  $("relay-fields").classList.toggle("kd-hidden", status.provider !== "relay");
+  $("gist-fields").classList.toggle("kd-hidden", status.provider !== "gist");
+  if (connected || status.provider !== "relay") {
+    clearRelayCode();
+    relayEntry = "code";
+    $("cloud-token").value = "";
+    $("cloud-key").value = "";
+  }
+  renderSyncProgress(status);
   $("cloud-origin").readOnly = connected;
   if (connected) $("cloud-origin").value = status.origin;
-  for (const id of ["cloud-connect", "cloud-credential", "cloud-key-field"]) $(id).classList.toggle("kd-hidden", connected);
+  renderRelayEntry(connected);
   for (const id of ["cloud-run", "cloud-disconnect"]) $(id).classList.toggle("kd-hidden", !connected);
   const text = $("cloud-status");
   if (!connected) {
@@ -390,7 +470,7 @@ function renderCloud(status) {
   if (status.lastSuccess) parts.push(t("cloudLast", [new Date(status.lastSuccess).toLocaleString()]));
   if (status.retryAt) parts.push(t("cloudRetry", [new Date(status.retryAt).toLocaleTimeString()]));
   text.textContent = parts.join(" · ");
-  cloudTimer = setTimeout(loadCloudStatus, busy ? 5000 : 30000);
+  cloudTimer = setTimeout(loadCloudStatus, busy && !status.error ? 2000 : 30000);
 }
 
 async function loadCloudStatus() {
@@ -399,7 +479,25 @@ async function loadCloudStatus() {
     const { status } = await sendMessage({ action: "historySync.status" });
     if (request === cloudRequest) renderCloud(status);
   } catch {
-    if (request === cloudRequest) $("cloud-status").textContent = t("cloudNetwork");
+    if (request !== cloudRequest) return;
+    renderSyncProgress({});
+    $("cloud-status").textContent = t("cloudNetwork");
+    $("sync-provider").disabled = true;
+    cloudTimer = setTimeout(loadCloudStatus, 5000);
+  }
+}
+
+async function selectSyncProvider() {
+  ++cloudRequest;
+  clearTimeout(cloudTimer);
+  try {
+    const { status } = await sendMessage({
+      action: "historySync.select", provider: $("sync-provider").value,
+    }, 7000, { retries: 0 });
+    renderCloud(status);
+  } catch {
+    await loadCloudStatus();
+    showToast(t("syncConflict"), "error");
   }
 }
 
@@ -409,21 +507,14 @@ async function cloudAction(action) {
   try {
     let config;
     if (action === "connect") {
-      const value = $("cloud-origin").value.trim();
-      const token = $("cloud-token").value.trim();
-      const recovery = $("cloud-key").value.trim();
-      if (!/^kd2-[a-f0-9]{64}$/.test(recovery)) throw Error("key");
-      if (!/^https:\/\/[a-z0-9.-]+\/?$/i.test(value) || !/^[a-f0-9]{64}$/.test(token)) throw Error("invalid");
-      const origin = new URL(value).origin;
-      const granted = await chrome.permissions.request({ origins: [origin + "/*"] });
+      config = relayConfig();
+      const granted = await chrome.permissions.request({ origins: [config.origin + "/*"] });
       if (!granted) throw Error("permission");
-      config = { origin, token, recovery };
     }
     $("cloud-status").textContent = t("cloudBusy");
+    if (action !== "disconnect") renderSyncProgress({ connecting: true });
     let { status } = await sendMessage({ action: "historySync." + action, config }, 22000, { retries: 0 });
     if (action === "connect") {
-      $("cloud-token").value = "";
-      $("cloud-key").value = "";
       renderCloud(status);
       clearTimeout(cloudTimer);
       ({ status } = await sendMessage({ action: "historySync.run" }, 22000, { retries: 0 }));
@@ -444,16 +535,15 @@ async function loadGist(generation) {
 }
 
 function renderGistConfig(config) {
-  setValue("gist-enabled", config.enabled);
   setValue("gist-token", config.token);
   setValue("gist-id", config.gistId);
 }
 
 async function saveGist() {
+  if ($("sync-provider").value !== "gist") return;
   const { config } = await sendMessage({
     action: "gist.setConfig",
     config: {
-      enabled: !!$("gist-enabled")?.checked,
       token: headerSecretValue("gist-token"),
       gistId: ($("gist-id")?.value || "").trim(),
     },
@@ -721,6 +811,26 @@ function bindEvents() {
   $("creators-update-kemono")?.addEventListener("click", () =>
     updateCreatorCache("kemono.cr", "creators-kemono-meta")
   );
+  if (document.documentElement.lang.startsWith("zh")) {
+    $("relay-setup").href = "https://github.com/truewayd/KDownloader/blob/main/README.zh-CN.md#relay";
+  }
+  $("sync-provider").addEventListener("change", () => withSettingsOperation(null, selectSyncProvider));
+  for (const mode of ["manual", "code"]) {
+    $("relay-use-" + mode).addEventListener("click", () => {
+      if (relayEntry === mode) return;
+      clearRelayCode();
+      $("cloud-token").value = "";
+      $("cloud-key").value = "";
+      relayEntry = mode;
+      renderRelayEntry(false);
+      $(mode === "manual" ? "cloud-origin" : "relay-code").focus();
+    });
+  }
+  $("relay-code").addEventListener("input", previewRelayCode);
+  $("relay-copy-code").addEventListener("click", event => withBusyButton(event.currentTarget, copyRelayCode));
+  chrome.runtime.onMessage.addListener(message => {
+    if (message.action === "historySyncChanged") loadCloudStatus();
+  });
   for (const action of ["connect", "run", "disconnect"]) {
     $("cloud-" + action)?.addEventListener("click", event => {
       withBusyButton(event.currentTarget, () => cloudAction(action));
@@ -730,7 +840,8 @@ function bindEvents() {
     withBusyButton(event.currentTarget, async () => {
       try {
         await saveGist();
-        await sendMessage({ action: "gist.upload" }, 12000, { retries: 0, retryDelay: 0 });
+        const { result } = await sendMessage({ action: "gist.upload" }, 150000, { retries: 0 });
+        setValue("gist-id", result.gistId);
         showToast(t("gistUploaded"));
       } catch (err) {
         showToast(err.message || "Upload failed", "error");
@@ -751,9 +862,8 @@ function bindEvents() {
     withBusyButton(event.currentTarget, async () => {
       try {
         await saveGist();
-        await sendMessage({ action: "gist.download" }, 12000, { retries: 0, retryDelay: 0 });
-        await loadAll();
-        showToast(t("gistDownloaded"));
+        const { result } = await sendMessage({ action: "gist.download" }, 150000, { retries: 0 });
+        showToast(t("historyMerged", [String(result.summary.added), String(result.summary.skipped)]));
       } catch (err) {
         showToast(err.message || "Download failed", "error");
       }

@@ -124,8 +124,31 @@
   "cloudHistory": {
     "message": "Download history sync"
   },
+  "syncProvider": { "message": "Sync method on this device" },
+  "syncDisabled": { "message": "Off" },
+  "syncConflict": { "message": "Sync is busy or the method has changed. Check the selection and retry." },
+  "gistHelp": { "message": "Manual, unencrypted backup. Leave the Gist ID blank to create a new Gist on upload. Downloads add missing posts only." },
+  "relaySetup": { "message": "Relay setup and API" },
+  "syncConnecting": { "message": "Relay · Contacting server…" },
+  "syncSending": { "message": "Relay · Sent $1 of $2 · Received $3" },
+  "syncPulling": { "message": "Relay · Checking for updates · Received $1" },
+  "syncExport": { "message": "Exporting history" },
+  "syncUpload": { "message": "Uploading history" },
+  "syncSaving": { "message": "Saving Gist ID" },
+  "syncDownload": { "message": "Downloading history" },
+  "syncMerge": { "message": "Merging history" },
+  "relayEntry": { "message": "Relay setup" },
+  "relayUseCode": { "message": "Import code" },
+  "relayUseManual": { "message": "Manual entry" },
+  "relayCode": { "message": "Relay import code" },
+  "relayCodeHelp": { "message": "This code contains the device token and recovery key. Keep it private and use a different code on each device." },
+  "relayCodeInvalid": { "message": "Invalid or incomplete import code. Paste the entire code starting with kdr-." },
+  "relayConfirmOrigin": { "message": "Verify the Relay address before connecting — $1" },
+  "relayCopyCode": { "message": "Copy device import code" },
+  "relayCodeCopied": { "message": "Import code copied. Keep it private." },
+  "relayCopyFailed": { "message": "Could not copy the code. Check clipboard access." },
   "cloudHelp": {
-    "message": "History is encrypted on this device before upload. Missing posts merge every five minutes. Each device remembers its keys until disconnected. Back up the shared recovery key separately. The server cannot recover it. Gist and file exports remain unencrypted."
+    "message": "Use any service compatible with the Relay v2 API. KDownloader encrypts history locally and checks for missing posts every five minutes. Back up your recovery key. Disconnecting to switch methods removes local sync keys and keeps your history."
   },
   "cloudKey": {
     "message": "Shared recovery key (kd2-...)"
@@ -137,7 +160,7 @@
     "message": "Encrypted history verification failed. Sync progress has not advanced."
   },
   "cloudServer": {
-    "message": "Worker URL"
+    "message": "Relay URL"
   },
   "cloudToken": {
     "message": "Device token"
@@ -331,9 +354,6 @@
   },
   "refreshKemonoCacheTooltip": {
     "message": "Refresh Kemono cache"
-  },
-  "gistSyncEnable": {
-    "message": "Enable GitHub Gist Sync"
   },
   "tokenLabel": {
     "message": "Token"

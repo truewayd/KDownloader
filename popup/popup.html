@@ -29,6 +29,13 @@
     </div>
   </div>
 
+  <div id="sync-progress" class="kd-sync-progress kd-hidden" aria-hidden="true">
+    <span id="sync-progress-label" role="status"></span>
+    <div class="kd-progress-track" role="progressbar" aria-labelledby="sync-progress-label" aria-valuemin="0" aria-valuemax="100">
+      <div class="kd-progress-fill"></div>
+    </div>
+  </div>
+
   <main class="container" id="popup-controls" inert>
     <section class="kd-panel search-panel">
       <div class="kd-panel-heading">
@@ -95,7 +102,7 @@
     <section class="kd-panel kd-hidden" id="gist-panel">
       <div class="kd-panel-heading">
         <svg class="kd-icon"><use href="../shared/icons.svg#icon-cloud"></use></svg>
-        <h2 data-i18n="gistSyncTitle">GitHub Gist Sync</h2>
+        <h2 data-i18n-aria-label="gistSyncTitle">Gist</h2>
       </div>
       <div class="row align-right">
         <button type="button" class="kd-button secondary" id="gist-download-btn">

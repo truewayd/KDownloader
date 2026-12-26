@@ -64,6 +64,38 @@
     return attempt(retries);
   }
 
+  function createSyncProgress(root) {
+    const track = root.querySelector(".kd-progress-track");
+    const progress = KDComponents.createProgress({
+      root, track, label: root.querySelector("[role=status]"), fill: root.querySelector(".kd-progress-fill"),
+    });
+    const stages = {
+      export: ["syncExport", 1, 3], upload: ["syncUpload", 2, 3], save: ["syncSaving", 3, 3],
+      download: ["syncDownload", 1, 2], merge: ["syncMerge", 2, 2],
+    };
+    const pending = text => {
+      progress.show({ value: 33, text });
+      track.removeAttribute("aria-valuenow");
+    };
+    return status => {
+      const t = KDI18n.get;
+      if (status.gistStage && Object.hasOwn(stages, status.gistStage)) {
+        const [key, step, steps] = stages[status.gistStage];
+        progress.show({ value: Math.round(100 * step / (steps + 1)), text: `Gist · ${step}/${steps} · ${t(key)}` });
+      } else if (status.connecting) {
+        pending(t("syncConnecting"));
+      } else if (status.enabled && !status.error && (status.running || status.more || !status.seeded || status.pending)) {
+        const { sent = 0, received = 0, pending: queued = 0, remaining = 0 } = status;
+        const total = sent + queued + remaining;
+        if (queued || remaining) {
+          progress.show({ value: Math.floor(100 * sent / total), text: t("syncSending", [sent, total, received].map(String)) });
+        } else {
+          pending(t("syncPulling", [String(received)]));
+        }
+      } else progress.hide();
+    };
+  }
+
   if (!globalThis.KDComponents) {
     throw new Error("KDComponents must load before shared/ui.js");
   }
@@ -75,6 +107,7 @@
 
   globalThis.KDUI = Object.freeze({
     sendMessage,
+    createSyncProgress,
     createProgress: KDComponents.createProgress,
     withBusyButton: KDComponents.withBusyButton,
     confirmAction: KDComponents.confirmAction,

@@ -260,6 +260,41 @@ test("Watch exports use a bounded compact format that the importer can accept", 
   assert.match(importFunction, /file\.size > MAX_WATCH_IMPORT_FILE_BYTES/);
 });
 
+test("sync progress uses committed Relay counts, unknown pull totals and Gist steps", () => {
+  const context = vm.createContext({
+    document: {}, KDI18n: { get: (key, args = []) => [key, ...args].join(" ") },
+  });
+  vm.runInContext(sharedComponentsSource, context);
+  vm.runInContext(sharedUiSource, context);
+  const track = {
+    setAttribute(key, value) { this[key] = value; },
+    removeAttribute(key) { delete this[key]; },
+  };
+  const label = {}, fill = { style: {} };
+  const root = {
+    classList: { add() {}, remove() {} },
+    setAttribute(key, value) { this[key] = value; },
+    querySelector: selector => ({
+      ".kd-progress-track": track, ".kd-progress-fill": fill, "[role=status]": label,
+    })[selector],
+  };
+  const render = context.KDUI.createSyncProgress(root);
+  render({ enabled: true, sent: 256, received: 4, remaining: 254, pending: 2 });
+  assert.equal(fill.style.width, "50%");
+  assert.equal(track["aria-valuenow"], "50");
+  assert.equal(label.textContent, "syncSending 256 512 4");
+  render({ enabled: true, seeded: true, more: true, received: 10 });
+  assert.equal(track["aria-valuenow"], undefined);
+  assert.equal(label.textContent, "syncPulling 10");
+  render({ enabled: true, error: "auth", more: true });
+  assert.equal(root["aria-hidden"], "true");
+  render({ gistStage: "upload" });
+  assert.equal(root["aria-hidden"], "false");
+  assert.match(label.textContent, /2\/3.*syncUpload/);
+  render({ enabled: false });
+  assert.equal(root["aria-hidden"], "true");
+});
+
 test("shared busy state remains active until overlapping tasks both settle", async () => {
   const context = vm.createContext({
     chrome: { runtime: { lastError: null, sendMessage() {} } },

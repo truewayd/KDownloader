@@ -38,8 +38,14 @@ Run these commands from sync-worker with Wrangler 4 and Node 24.
    32-byte hex token and add its digest with the same vault and keyId.
    Do not replace the key for a populated vault. To change keys, use a
    new vault and seed it from a trusted local history.
-6. Select Relay in history sync. Enter the HTTPS origin, a device-specific token and the shared recovery
-   key. Select Connect and sync and grant host access.
+6. Generate a separate import code for each device using the actual Relay origin.
+
+   node import-codes.mjs <absolute-path-to-private-directory> https://relay.example.com
+
+   Select Relay in history sync. Paste the code from device-1-kdr.txt or
+   device-2-kdr.txt, verify the displayed address and choose Connect and sync.
+   Codes contain the token and recovery key. Keep them private. You can also
+   enter the HTTPS origin, device token and shared recovery key manually.
    The first sync walks local history and pulls remote records in pages.
    Each side keeps existing rows even if the status differs. A completed
    marker describes a handled post, not file availability on this machine.

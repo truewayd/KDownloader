@@ -10,6 +10,20 @@ A Relay is an authenticated, append-only store of encrypted envelopes. You can i
 - The shared recovery key stays on clients. Its public `keyId` is the lowercase SHA-256 hex digest of UTF-8 `KDownloader/v2/key/` followed by the entire recovery key string including `kd2-`. Use the provisioned identifier. The server never needs the recovery key.
 - Assign each vault a stable `epoch` matching `^[a-z0-9.-]{1,96}$`. It must change when replacing the store or starting a new vault. All devices for one vault must receive the same epoch and key ID.
 
+## Optional device import codes
+
+The client accepts `kdr-` followed by unpadded canonical Base64url of the following bytes in order. [import-codes.mjs](import-codes.mjs) generates one code per device offline.
+
+| Bytes | Value |
+| --- | --- |
+| 1 | Format version 1 (0x01) |
+| 32 | Device token decoded from hex |
+| 32 | Recovery key decoded from hex after removing `kd2-` |
+| 1 to 248 | Canonical lowercase ASCII hostname, without scheme, port or path |
+| 8 | First eight bytes of SHA-256 of all preceding bytes |
+
+The extension restores the HTTPS scheme and displays the destination before requesting permission. The checksum detects accidental corruption only. Codes contain both credentials in a reversible form. Keep them off the server, out of URLs and out of logs. No Relay endpoint accepts or needs an import code.
+
 ## GET /v2/history
 
 An authenticated probe returns HTTP 200 with these fields. Examples use placeholders for opaque values.

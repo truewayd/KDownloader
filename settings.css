@@ -84,6 +84,28 @@
   grid-column: 1 / -1;
 }
 
+.sync-fields {
+  margin-top: var(--kd-space-3);
+}
+
+#sync-provider,
+#relay-entry {
+  max-width: 320px;
+}
+
+#relay-code-preview {
+  overflow-wrap: anywhere;
+  color: var(--kd-text);
+}
+
+#relay-code-preview[data-error="true"] {
+  color: var(--kd-error-text);
+}
+
+#relay-code-preview:empty {
+  display: none;
+}
+
 .backend-details {
   display: grid;
   gap: var(--kd-space-3);

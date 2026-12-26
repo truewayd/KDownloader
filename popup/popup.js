@@ -510,25 +510,31 @@ async function updateCreatorsCache(host) {
 
 async function uploadToGist() {
     try {
-        beginLoading();
-        await safeSendMessage({ action: "gist.upload" }, 12000, { retries: 0, retryDelay: 0 });
+        await safeSendMessage({ action: "gist.upload" }, 150000, { retries: 0 });
         showSuccess(t("gistUploaded"));
     } catch (err) {
         showError(`Upload failed: ${err.message}`);
-    } finally {
-        endLoading();
     }
 }
 
 async function downloadFromGist() {
     try {
-        beginLoading();
-        const response = await safeSendMessage({ action: "gist.download" }, 120000, { retries: 0, retryDelay: 0 });
+        const response = await safeSendMessage({ action: "gist.download" }, 150000, { retries: 0 });
         await showImportResult(response.result?.summary);
     } catch (err) {
         showError(`Download failed: ${err.message}`);
-    } finally {
-        endLoading();
+    }
+}
+
+const renderSyncProgress = KDUI.createSyncProgress(document.getElementById("sync-progress"));
+let syncRevision = 0;
+async function refreshSyncProgress() {
+    const revision = ++syncRevision;
+    try {
+        const { status } = await safeSendMessage({ action: "historySync.status" });
+        if (revision === syncRevision) renderSyncProgress(status);
+    } catch {
+        if (revision === syncRevision) renderSyncProgress({});
     }
 }
 
@@ -550,6 +556,10 @@ function renderGlobalProgress(total, processed, acked) {
 
 chrome.runtime.onMessage.addListener((message) => {
     if (!message || !message.action) return;
+    if (message.action === "historySyncChanged") {
+        refreshSyncProgress();
+        if (message.providerChanged) loadFeatureVisibility();
+    }
     if (message.action === "globalProgress") {
         renderGlobalProgress(message.total, message.processed, message.acked);
     }
@@ -601,6 +611,7 @@ gistDownloadBtn?.addEventListener("click", () => KDUI.withBusyButton(gistDownloa
 loadStats();
 loadBackendState();
 loadFeatureVisibility();
+refreshSyncProgress();
 safeSendMessage({ action: "status.getGlobalProgress" }, 3000, { retries: 1, retryDelay: 200 })
     .then((response) => {
         if (response && response.progress) {

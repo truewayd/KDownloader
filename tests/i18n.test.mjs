@@ -12,7 +12,8 @@ async function sourceFiles(dir = root) {
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     const fullPath = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      // Build staging directories may move while the test is running.
+      // Registered runs contain frozen extension builds with their own catalogs.
+      if (fullPath === path.join(root, "work", "runs")) continue;
       if (!excludedDirectories.has(entry.name)) files.push(...await sourceFiles(fullPath));
     } else if (entry.isFile() && /\.(?:html|js|json)$/.test(entry.name)) files.push(fullPath);
   }

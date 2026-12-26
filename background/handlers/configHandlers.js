@@ -9,7 +9,6 @@ import {
   saveDownloadRulesConfig,
   loadExternalLinkFilterConfig,
   saveExternalLinkFilterConfig,
-  loadGistConfig,
   saveGistConfig,
   restoreDefaultConfigs,
 } from "../config.js";
@@ -24,7 +23,10 @@ import {
 } from "../messageHelpers.js";
 import { syncDownloadRulesFromTrueDown } from "../truedown.js";
 import { writeLinkRecords } from "../linkHistory.js";
-import { historySyncStatus, connectHistorySync, disconnectHistorySync, runHistorySync } from "../historySync.js";
+import {
+  historySyncStatus, connectHistorySync, disconnectHistorySync, runHistorySync,
+  selectHistoryProvider, selectedGistConfig, runGistOperation,
+} from "../historySync.js";
 
 async function restoreSettingsDefaults() {
   await disconnectHistorySync();
@@ -51,6 +53,10 @@ function withoutGistSecret(config) {
 
 export function createConfigHandlers() {
   return {
+    "historySync.select": ({ message, sender, sendResponse }) => {
+      requireExtensionPage(sender, "History sync");
+      return respondWith(sendResponse, selectHistoryProvider(message.provider), status => ({ status }));
+    },
     "historySync.status": ({ sender, sendResponse }) => {
       requireExtensionPage(sender, "History sync");
       return respondWith(sendResponse, historySyncStatus(), status => ({ status }));
@@ -118,23 +124,26 @@ export function createConfigHandlers() {
     },
 
     "gist.getConfig": ({ sender, sendResponse }) =>
-      respondWith(sendResponse, loadGistConfig(), (config) => ({
+      respondWith(sendResponse, selectedGistConfig(), (config) => ({
         config: isExtensionPageSender(sender) ? config : withoutGistSecret(config),
       })),
 
     "gist.setConfig": ({ message, sender, sendResponse }) => {
       requireExtensionPage(sender, "Gist configuration");
-      return respondWith(sendResponse, saveGistConfig(message.config || {}), (config) => ({ config }));
+      const config = { ...message.config };
+      delete config.enabled;
+      return respondWith(sendResponse, runGistOperation(() => saveGistConfig(config), "configure"),
+        saved => ({ config: { ...saved, enabled: true } }));
     },
 
     "gist.upload": ({ sender, sendResponse }) => {
       requireExtensionPage(sender, "Gist upload");
-      return respondWith(sendResponse, gistUpload(), (result) => ({ result }));
+      return respondWith(sendResponse, runGistOperation(gistUpload, "export"), (result) => ({ result }));
     },
 
     "gist.download": ({ sender, sendResponse }) => {
       requireExtensionPage(sender, "Gist download");
-      return respondWith(sendResponse, gistDownload(), (result) => ({ result }));
+      return respondWith(sendResponse, runGistOperation(gistDownload, "download"), (result) => ({ result }));
     },
 
     "settings.restoreDefaults": ({ sender, sendResponse }) => {

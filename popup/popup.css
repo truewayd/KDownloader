@@ -148,6 +148,23 @@ body {
   justify-content: flex-end;
 }
 
+#gist-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--kd-space-2);
+  flex-wrap: wrap;
+}
+
+#gist-panel .kd-panel-heading {
+  margin-bottom: 0;
+}
+
+.kd-sync-progress {
+  padding-inline: var(--kd-space-3);
+  flex-shrink: 0;
+}
+
 .kd-progress {
   display: flex;
   flex-shrink: 0;

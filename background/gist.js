@@ -38,7 +38,7 @@ async function readGistApiJson(response) {
   }
 }
 
-export async function gistUpload() {
+export async function gistUpload(progress = () => {}) {
   const cfg = await loadGistConfig();
   const token = cfg.token;
   if (!token) throw new Error('No GitHub token configured');
@@ -48,6 +48,7 @@ export async function gistUpload() {
     throw new Error('History is too large for safe Gist upload');
   }
   const text = await exportDB(MAX_GIST_FILE_BYTES);
+  progress("upload");
   const filename = 'kemono_history.json';
 
   // If gistId present, try to update; otherwise create new gist
@@ -61,6 +62,7 @@ export async function gistUpload() {
     });
     if (res.ok) {
       const data = await readGistApiJson(res);
+      progress("save");
       await saveGistConfig({ gistId: data.id }, cfg);
       return { gistId: data.id };
     }
@@ -85,13 +87,14 @@ export async function gistUpload() {
   }
   const created = await readGistApiJson(createRes);
   if (created && created.id) {
+    progress("save");
     await saveGistConfig({ gistId: created.id }, cfg);
     return { gistId: created.id };
   }
   throw new Error('Gist create returned unexpected response');
 }
 
-export async function gistDownload() {
+export async function gistDownload(progress = () => {}) {
   const cfg = await loadGistConfig();
   const token = cfg.token;
   const gistId = cfg.gistId;
@@ -126,6 +129,7 @@ export async function gistDownload() {
   }
 
   // Import content into DB
+  progress("merge");
   const summary = await importDB(fileContent);
   return { gistId, summary };
 }

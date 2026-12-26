@@ -1097,8 +1097,10 @@ function queueHistoryRows(transaction, pointer, records) {
 function resetSyncScan(transaction, pointer, clear) {
   if (!pointer.sync) return;
   transaction.objectStore(IMPORT_STORE).delete(syncRange());
-  if (clear) delete pointer.sync;
-  else Object.assign(pointer.sync, { id: createSessionId(), after: null, seeded: false });
+  if (clear) {
+    delete pointer.sync;
+    pointer.syncProvider = "off";
+  } else Object.assign(pointer.sync, { id: createSessionId(), after: null, seeded: false, sent: 0, received: 0 });
 }
 
 async function wakeHistorySync() {
@@ -1109,23 +1111,40 @@ async function wakeHistorySync() {
 }
 
 export async function readHistorySync(withCount = false) {
-  const db = await openHistoryDB();
-  const tx = db.transaction([IMPORT_META_STORE, IMPORT_STORE], "readonly");
-  const pointer = await requestToPromise(tx.objectStore(IMPORT_META_STORE).get(ACTIVE_GENERATION_ID));
-  const sync = pointer?.sync;
-  if (sync && withCount) sync.pending = await requestToPromise(tx.objectStore(IMPORT_STORE).count(syncRange()));
-  return sync || null;
+  return (await readHistorySelection(withCount)).sync;
 }
 
-export async function setHistorySync(config, expectedId) {
+export async function readHistorySelection(withCount = false) {
+  const db = await openHistoryDB();
+  const tx = db.transaction(withCount ? [IMPORT_META_STORE, IMPORT_STORE, HISTORY_STORE] : [IMPORT_META_STORE], "readonly");
+  const pointer = await requestToPromise(tx.objectStore(IMPORT_META_STORE).get(ACTIVE_GENERATION_ID));
+  const sync = pointer?.sync;
+  if (sync && withCount) {
+    sync.pending = await requestToPromise(tx.objectStore(IMPORT_STORE).count(syncRange()));
+    if (!sync.seeded) {
+      const store = tx.objectStore(pointer.generation ? IMPORT_STORE : HISTORY_STORE);
+      sync.remaining = await requestToPromise(store.count(seedRange(pointer.generation, sync.after)));
+    }
+  }
+  return { provider: sync ? "relay" : pointer?.syncProvider, sync: sync || null };
+}
+
+export async function setHistorySync(config, expectedId, provider = "off") {
+  if (!["off", "gist", "relay"].includes(provider)) throw Error("invalid");
   return runImportTransaction([IMPORT_META_STORE, IMPORT_STORE], async tx => {
     const store = tx.objectStore(IMPORT_META_STORE);
     const pointer = await requestToPromise(store.get(ACTIVE_GENERATION_ID)) || { sessionId: ACTIVE_GENERATION_ID };
     if (expectedId !== undefined && (pointer.sync?.id || null) !== expectedId) throw Error("Sync settings changed");
     resetSyncScan(tx, pointer, true);
+    pointer.syncProvider = config ? "relay" : provider;
     if (config) pointer.sync = { ...config, id: createSessionId(), after: null, seeded: false, cursor: 0 };
     store.put(pointer);
   });
+}
+
+function seedRange(generation, after) {
+  const prefix = generation ? [generation] : [];
+  return IDBKeyRange.bound(after ? [...prefix, ...after] : [...prefix, ""], [...prefix, []], !!after);
 }
 
 export async function nextHistoryBatch() {
@@ -1136,10 +1155,7 @@ export async function nextHistoryBatch() {
   if (!sync) return null;
   const { generation } = pointer;
   const seed = !sync.seeded;
-  const prefix = generation ? [generation] : [];
-  const range = !seed ? syncRange() : IDBKeyRange.bound(
-    sync.after ? [...prefix, ...sync.after] : [...prefix, ""], [...prefix, []], !!sync.after
-  );
+  const range = seed ? seedRange(generation, sync.after) : syncRange();
   const store = tx.objectStore(seed && !generation ? HISTORY_STORE : IMPORT_STORE);
   const rows = await requestToPromise(store.getAll(range, HISTORY_SYNC_LIMIT + 1));
   const records = [], tickets = [];
@@ -1228,6 +1244,9 @@ export async function commitHistoryBatch(batch, response) {
     }
     const pending = await requestToPromise(outbox.getAllKeys(syncRange(), 1));
     const more = batch.more || response.more || pending.length > 0;
+    const continuing = sync.more || !snapshot.seeded;
+    sync.sent = (continuing ? sync.sent || 0 : 0) + records.length;
+    sync.received = (continuing ? sync.received || 0 : 0) + rows.length;
     Object.assign(sync, { cursor, error: "", failures: 0, retryAt: 0, more });
     if (!more) sync.lastSuccess = Date.now();
     meta.put(added ? revisedActivePointer(pointer) : pointer);

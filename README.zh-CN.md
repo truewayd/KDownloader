@@ -49,7 +49,11 @@ KDownloader 是一个零运行时依赖的 Chrome Manifest V3 扩展，用于发
 
 ### Relay
 
-任何实现 [Relay v2 API](sync-worker/API.md) 的 HTTPS 服务都可以同步 KDownloader 历史。已有 Relay 的用户，填写 Relay 地址（例如 `https://relay.example.com`）、本机设备令牌和共用恢复密钥，点击「连接并同步」即可。扩展会自动附加 `/v2/history`。建议每台设备使用独立令牌，方便单独撤销访问权限。
+任何实现 [Relay v2 API](sync-worker/API.md) 的 HTTPS 服务都可以同步 KDownloader 历史。在「高级设置 → 下载历史云同步 → Relay」中粘贴本机的 `kdr-` 导入码，核对显示的 Relay 地址，再点击「连接并同步」。扩展会自动附加 `/v2/history`。
+
+导入码包含 Relay 地址、设备令牌和共用恢复密钥，**请像密码一样妥善保管**。校验值可以发现复制错误，无法加密导入码或验证服务方身份。每台设备使用不同的导入码，便于单独撤销。扩展在本机解析导入码，认证时只向 Relay 发送设备令牌。
+
+已有三项凭据时，可选择「手动填写」。连接前可点击「复制本机导入码」自行备份。已连接的设备无法反向导出原始恢复密钥。
 
 #### 在 Cloudflare 一键部署参考实现
 
@@ -65,7 +69,13 @@ KDownloader 是一个零运行时依赖的 Chrome Manifest V3 扩展，用于发
    ```
 
 2. **点击上方部署按钮。** 新建 Worker 和 D1 数据库，保留绑定名 `DB`。在 `DEVICE_KEYS` 机密字段中**只粘贴 `device-keys.txt` 的完整内容**，其中包含令牌摘要、同步库名称和密钥标识。请勿把设备令牌或恢复密钥填入 Cloudflare。构建命令留空，部署命令保留 `npm run deploy`，它会先初始化 D1 再发布 Worker。
-3. **逐台连接。** 选择 Relay，填写部署后的 HTTPS 地址，例如 `https://kdownloader-relay.example.workers.dev`，不要附加路径。每台设备分别使用 `device-1.txt` 或 `device-2.txt` 中的不同令牌，共用 `recovery-key.txt` 中的恢复密钥。点击「连接并同步」并授权该地址。3.10.1 版可直接使用原有的下载历史云同步表单。
+3. **在本机生成设备导入码。** 将示例地址替换为部署后的 HTTPS 地址，不要附加路径。已有第 1 步生成的私密目录也可以直接使用，无需更换密钥或重新部署。
+
+   ```sh
+   node sync-worker/import-codes.mjs ../kd-relay-private https://relay.example.com
+   ```
+
+   两台设备分别使用 `device-1-kdr.txt` 和 `device-2-kdr.txt` 中的导入码。请勿将导入码填入部署向导。手动配置或使用 3.10.1 版时，分别使用 `device-1.txt` 和 `device-2.txt` 中的令牌，共用 `recovery-key.txt` 中的恢复密钥。
 4. **确认同步并备份。** 等待状态显示「已同步」。请单独备份恢复密钥，服务器无法找回。清空本机历史会断开 Relay，重新连接后可从云端补回缺失记录。
 
 如果向导未提示输入机密，请在 Worker 设置中添加 `DEVICE_KEYS` 机密并重新部署。未携带令牌访问 `/v2/history` 返回 401 属正常现象。也可参考 [Wrangler 手动部署与设备撤销说明](sync-worker/SETUP.txt)。服务器可见请求时间、记录数量和大小。撤销令牌可以阻止后续访问，设备已有的本地副本仍会保留。

@@ -124,8 +124,31 @@
   "cloudHistory": {
     "message": "下载历史云同步"
   },
+  "syncProvider": { "message": "本机同步方式" },
+  "syncDisabled": { "message": "关闭" },
+  "syncConflict": { "message": "同步正在进行或方式已变更，请核对后重试。" },
+  "gistHelp": { "message": "手动上传和下载，历史以明文保存。首次上传可留空 Gist ID 以创建新备份。下载时只补充本机缺少的帖子。" },
+  "relaySetup": { "message": "Relay 部署与 API 说明" },
+  "syncConnecting": { "message": "Relay · 正在连接服务器…" },
+  "syncSending": { "message": "Relay · 已发送 $1 / $2 条 · 已接收 $3 条" },
+  "syncPulling": { "message": "Relay · 检查云端更新中 · 已接收 $1 条" },
+  "syncExport": { "message": "正在导出历史" },
+  "syncUpload": { "message": "正在上传历史" },
+  "syncSaving": { "message": "正在保存 Gist ID" },
+  "syncDownload": { "message": "正在下载历史" },
+  "syncMerge": { "message": "正在合并历史" },
+  "relayEntry": { "message": "Relay 配置方式" },
+  "relayUseCode": { "message": "导入码" },
+  "relayUseManual": { "message": "手动填写" },
+  "relayCode": { "message": "Relay 配置导入码" },
+  "relayCodeHelp": { "message": "导入码包含设备令牌和恢复密钥，请妥善保管。每台设备使用不同的导入码。" },
+  "relayCodeInvalid": { "message": "导入码无效或不完整，请粘贴以 kdr- 开头的完整导入码。" },
+  "relayConfirmOrigin": { "message": "连接前请核对 Relay 地址 $1" },
+  "relayCopyCode": { "message": "复制本机导入码" },
+  "relayCodeCopied": { "message": "已复制本机导入码，请妥善保管。" },
+  "relayCopyFailed": { "message": "复制导入码失败，请检查剪贴板权限。" },
   "cloudHelp": {
-    "message": "历史在本机加密后上传，每 5 分钟补充缺失的帖子。设备会记住密钥，断开连接时清除。请单独备份共用的恢复密钥，服务器无法找回。Gist 和文件导出仍为明文。"
+    "message": "可使用任何兼容 Relay v2 API 的服务。历史在本机加密后上传，每 5 分钟自动补充缺失的帖子。请单独备份恢复密钥。切换方式前请先断开连接，这会清除本机同步密钥并保留历史。"
   },
   "cloudKey": {
     "message": "共用恢复密钥（kd2- 开头）"
@@ -137,7 +160,7 @@
     "message": "密文校验失败，已保留原同步进度。"
   },
   "cloudServer": {
-    "message": "Worker 地址"
+    "message": "Relay 地址"
   },
   "cloudToken": {
     "message": "设备令牌"
@@ -331,9 +354,6 @@
   },
   "refreshKemonoCacheTooltip": {
     "message": "刷新 Kemono 缓存"
-  },
-  "gistSyncEnable": {
-    "message": "启用 GitHub Gist 同步"
   },
   "tokenLabel": {
     "message": "令牌"

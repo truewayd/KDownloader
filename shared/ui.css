@@ -692,6 +692,26 @@ textarea.kd-input {
   margin-top: var(--kd-space-6);
 }
 
+.kd-sync-progress {
+  display: grid;
+  min-width: 0;
+  gap: var(--kd-space-2);
+  padding-block: var(--kd-space-2);
+  color: var(--kd-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.kd-sync-progress .kd-progress-track:not([aria-valuenow]) .kd-progress-fill {
+  animation: kd-sync-pending 1.35s ease-in-out infinite alternate;
+}
+
+@keyframes kd-sync-pending {
+  from { transform: translateX(0); }
+  to { transform: translateX(200%); }
+}
+
 .kd-progress-track {
   height: 8px;
   overflow: hidden;

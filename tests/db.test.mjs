@@ -426,6 +426,55 @@ function sortedRecords(records) {
 const cloud = { origin: "https://sync.example", token: "a".repeat(64), epoch: "main.v1" };
 const page = (changes = []) => ({ version: 2, epoch: cloud.epoch, changes, more: false });
 
+test("local choice survives imports and blocks Gist when Relay is selected or connected", async () => {
+  globalThis.indexedDB = new FakeIndexedDB();
+  globalThis.IDBKeyRange = FakeKeyRange;
+  globalThis.chrome = createChromeMock();
+  chrome.alarms.clear = async () => {};
+  await chrome.storage.sync.set({ gistConfig: { enabled: true, gistId: "legacy" } });
+  const sync = await import("../background/historySync.js");
+  const db = await import("../background/db.js");
+  assert.equal((await sync.historySyncStatus()).provider, "gist");
+  await assert.rejects(sync.connectHistorySync(cloud), /changed/);
+  await sync.selectHistoryProvider("off");
+  assert.equal((await sync.selectedGistConfig()).enabled, false);
+  await assert.rejects(sync.runGistOperation(assert.fail, "download"), /changed/);
+  await sync.selectHistoryProvider("gist");
+  await sync.runGistOperation(async update => {
+    update("merge");
+    assert.equal((await sync.historySyncStatus()).gistStage, "merge");
+    await assert.rejects(sync.selectHistoryProvider("relay"), /busy/);
+  }, "download");
+  await sync.selectHistoryProvider("relay");
+  await db.importDB(importPayload([record()]));
+  assert.equal((await sync.historySyncStatus()).provider, "relay");
+  await db.setHistorySync(cloud);
+  await assert.rejects(sync.selectHistoryProvider("gist"), /changed/);
+  await assert.rejects(sync.runGistOperation(assert.fail, "upload"), /changed/);
+  assert.equal((await sync.selectedGistConfig()).enabled, false);
+  await sync.disconnectHistorySync();
+  assert.equal((await sync.historySyncStatus()).provider, "off");
+  assert.equal((await db.getHistoryStats()).records, 1);
+});
+
+test("Relay progress counts committed pages and resets the scan after imports", async () => {
+  const db = await loadDBModule();
+  await db.importDB(importPayload(Array.from({ length: 258 }, (_, i) => record({ postId: String(i) }))));
+  await db.setHistorySync(cloud);
+  assert.equal((await db.readHistorySync(true)).remaining, 258);
+  const batch = await db.nextHistoryBatch();
+  await db.commitHistoryBatch(batch, page([{ seq: 1, record: batch.records[0] }]));
+  const state = await db.readHistorySync(true);
+  assert.deepEqual([state.sent, state.received, state.remaining], [256, 1, 2]);
+  await db.failHistoryBatch(state.id, "network");
+  assert.equal((await db.readHistorySync(true)).sent, 256);
+  await db.importDB(importPayload([record({ postId: "extra" })]));
+  const reset = await db.readHistorySync(true);
+  assert.deepEqual([reset.sent, reset.received, reset.remaining], [0, 0, 259]);
+  await db.clearDB();
+  assert.equal((await db.readHistorySelection()).provider, "off");
+});
+
 test("history sync seeds, merges missing rows and never acknowledges newer writes", async () => {
   const db = await loadDBModule();
   await db.markDownloaded(record());
