@@ -1,4 +1,7 @@
 .agents/
+.wrangler/
+sync-worker/wrangler.jsonc
+sync-worker/bindings.json
 .continue/
 .claude/
 __pycache__/
@@ -16,6 +19,8 @@ truedown/desktop/gen/
 !docs/ui-architecture.md
 !docs/file-groups.md
 !docs/truedown-core-and-tauri.md
+!docs/kdownloader-agent-contract.md
+!docs/truedown-agent-contract.md
 !docs/project-audit-2026-09-05.md
 !docs/project-reaudit-2026-09-05.md
 !docs/project-audit-2026-09-12.md
