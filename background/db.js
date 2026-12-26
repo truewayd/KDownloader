@@ -607,13 +607,27 @@ async function missingHistoryKeys(store, keys) {
   });
 }
 
-async function mergeStagedHistory(transaction, meta, generation) {
+async function missingRows(live, prefix, records, knownMissing = false) {
+  if (!records.length) return [];
+  const keys = records.map(record => [...prefix, ...recordKey(record)]);
+  const missing = new Set(knownMissing ? keys : await missingHistoryKeys(live, keys));
+  const shared = keys.filter(key => missing.has(key) && key[prefix.length] === "default");
+  const legacy = shared.length ? await requestToPromise(live.getAllKeys(IDBKeyRange.bound(
+    [...prefix, "pawchive", ""], [...prefix, "pawchive", []]
+  ), 1)) : [];
+  if (legacy.length) {
+    const aliases = shared.map(key => [...prefix, "pawchive", ...key.slice(-3)]);
+    const absent = new Set(await missingHistoryKeys(live, aliases));
+    aliases.forEach((key, i) => { if (!absent.has(key)) missing.delete(shared[i]); });
+  }
+  return records.filter((_, i) => missing.has(keys[i]));
+}
+
+async function mergeStagedHistory(transaction, meta, pointer) {
+  const { generation } = pointer;
   const staged = transaction.objectStore(IMPORT_STORE);
   const live = generation ? staged : transaction.objectStore(HISTORY_STORE);
   const prefix = generation ? [generation] : [];
-  const legacy = await requestToPromise(live.getKey(IDBKeyRange.bound(
-    [...prefix, "pawchive", ""], [...prefix, "pawchive", []]
-  )));
   let added = 0;
   let bytes = 0;
   let processed = 0;
@@ -631,16 +645,9 @@ async function mergeStagedHistory(transaction, meta, generation) {
       after = recordKey(records.at(-1));
     }
     processed += records.length;
-    const keys = records.map((record) => [...prefix, ...recordKey(record)]);
-    const missing = new Set(await missingHistoryKeys(live, keys));
-    if (legacy !== undefined) {
-      const shared = keys.filter((key) => missing.has(key) && key[prefix.length] === "default");
-      const aliases = shared.map((key) => [...prefix, "pawchive", ...key.slice(-3)]);
-      const absent = new Set(await missingHistoryKeys(live, aliases));
-      aliases.forEach((key, i) => { if (!absent.has(key)) missing.delete(shared[i]); });
-    }
-    records.forEach((record, i) => {
-      if (!missing.has(keys[i])) return;
+    const additions = await missingRows(live, prefix, records);
+    queueHistoryRows(transaction, pointer, additions);
+    additions.forEach(record => {
       live.add(generation ? { sessionId: generation, ...record } : record);
       added++;
       bytes += estimateRecordBytes(record);
@@ -690,7 +697,8 @@ async function finishImport(sessionId, clear) {
         return { generation: sessionId, retired: true, summary: committed.summary };
       }
 
-      const { added, bytes } = await mergeStagedHistory(transaction, meta, generation);
+      const pointer = revisedActivePointer(active, generation, now);
+      const { added, bytes } = await mergeStagedHistory(transaction, meta, pointer);
       const summary = { added, skipped: meta.receivedRecords - added };
       store.put({ ...committed, summary, receipt: true, retiredAtMs: now });
       if (!added) return { summary };
@@ -700,8 +708,6 @@ async function finishImport(sessionId, clear) {
         current.updatedAtMs = now;
         store.put(current);
       }
-      const pointer = revisedActivePointer(active, generation, now);
-      resetSyncScan(transaction, pointer, false);
       store.put(pointer);
       return { generation, retired: false, summary };
     }
@@ -1172,6 +1178,29 @@ export async function nextHistoryBatch() {
   return { sync, records, tickets, after, more: rows.length > records.length };
 }
 
+// Read keys only. Concurrent local additions also enter the transactional outbox.
+export async function historyKeyPage(id, after) {
+  const db = await openHistoryDB();
+  const tx = db.transaction([IMPORT_META_STORE, IMPORT_STORE, HISTORY_STORE], "readonly");
+  const pointer = await requestToPromise(tx.objectStore(IMPORT_META_STORE).get(ACTIVE_GENERATION_ID));
+  if (pointer?.sync?.id !== id || pointer.sync.seeded) throw Error("changed");
+  const { generation } = pointer;
+  const store = tx.objectStore(generation ? IMPORT_STORE : HISTORY_STORE);
+  const keys = await requestToPromise(store.getAllKeys(seedRange(generation, after), HISTORY_PAGE_SIZE));
+  return generation ? keys.map(key => key.slice(1)) : keys;
+}
+
+export async function queueHistoryDiff(id, keys) {
+  return runImportTransaction([IMPORT_META_STORE, IMPORT_STORE, HISTORY_STORE], async tx => {
+    const pointer = await requestToPromise(tx.objectStore(IMPORT_META_STORE).get(ACTIVE_GENERATION_ID));
+    if (pointer?.sync?.id !== id || pointer.sync.seeded) throw Error("changed");
+    const { generation } = pointer;
+    const live = tx.objectStore(generation ? IMPORT_STORE : HISTORY_STORE);
+    const rows = await Promise.all(keys.map(key => requestToPromise(live.get(generation ? [generation, ...key] : key))));
+    queueHistoryRows(tx, pointer, rows.map(row => normalizeHistoryRecord(row, { strict: true })));
+  });
+}
+
 export async function failHistoryBatch(id, error) {
   return runImportTransaction([IMPORT_META_STORE], async tx => {
     const store = tx.objectStore(IMPORT_META_STORE);
@@ -1187,12 +1216,12 @@ export async function failHistoryBatch(id, error) {
 
 export async function commitHistoryBatch(batch, response) {
   const { sync: snapshot, records, tickets } = batch;
-  if (response?.version !== 2 || response.epoch !== snapshot.epoch ||
+  if (response?.version !== 3 || response.epoch !== snapshot.epoch ||
       typeof response.more !== "boolean" || !Array.isArray(response.changes) ||
       response.changes.length > HISTORY_SYNC_LIMIT || (response.more && !response.changes.length)) {
     throw Error("Invalid sync response");
   }
-  let cursor = snapshot.cursor;
+  let cursor = batch.fetchOnly ? 0 : snapshot.cursor;
   const changes = new Map();
   for (const change of response.changes) {
     if (!Number.isSafeInteger(change.seq) || change.seq <= cursor) throw Error("Invalid sync cursor");
@@ -1202,29 +1231,42 @@ export async function commitHistoryBatch(batch, response) {
     if (changes.has(key)) throw Error("Duplicate sync identity");
     changes.set(key, row);
   }
+  if (!batch.fetchOnly) {
+    if (!Number.isSafeInteger(response.cursor) || response.cursor < cursor ||
+        (response.more && response.cursor !== cursor)) throw Error("Invalid sync cursor");
+    cursor = response.cursor;
+  }
   const result = await runImportTransaction([IMPORT_META_STORE, IMPORT_STORE, HISTORY_STORE], async tx => {
     const meta = tx.objectStore(IMPORT_META_STORE);
     const pointer = await requestToPromise(meta.get(ACTIVE_GENERATION_ID));
     const sync = pointer?.sync;
-    if (sync?.id !== snapshot.id || sync.cursor !== snapshot.cursor) return null;
+    if (sync?.id !== snapshot.id || sync.cursor !== snapshot.cursor ||
+        sync.seeded !== snapshot.seeded || JSON.stringify(sync.after) !== JSON.stringify(snapshot.after)) return null;
     const outbox = tx.objectStore(IMPORT_STORE);
     const generation = pointer.generation;
     const live = generation ? outbox : tx.objectStore(HISTORY_STORE);
     const prefix = generation ? [generation] : [];
-    const rows = [...changes.values()];
-    const existing = await Promise.all(rows.map(async row => {
-      const key = [...prefix, ...recordKey(row)];
-      const found = await requestToPromise(live.getKey(key));
-      if (found || row.source !== "default") return found;
-      return requestToPromise(live.getKey([...prefix, "pawchive", ...key.slice(-3)]));
-    }));
+    const rows = [...changes.values()].sort((a, b) => compareCompoundKeys(recordKey(a), recordKey(b)));
+    const additions = await missingRows(live, prefix, rows, batch.fetchOnly);
     let added = 0, bytes = 0;
-    rows.forEach((row, index) => {
-      if (existing[index]) return;
-      live.add(generation ? { sessionId: generation, ...row } : row);
+    await Promise.all(additions.map(async row => {
+      const write = live.add(generation ? { sessionId: generation, ...row } : row);
+      // A local write may race the snapshot. Only the unique key conflict is benign.
+      if (batch.fetchOnly) {
+        const inserted = await new Promise((resolve, reject) => {
+          write.onsuccess = () => resolve(true);
+          write.onerror = event => {
+            if (write.error?.name !== "ConstraintError") return reject(write.error);
+            event.preventDefault();
+            event.stopPropagation();
+            resolve(false);
+          };
+        });
+        if (!inserted) return;
+      } else await requestToPromise(write);
       added++;
       bytes += estimateRecordBytes(row);
-    });
+    }));
     if (added && generation) {
       const stats = await requestToPromise(meta.get(generation));
       stats.receivedRecords += added;
@@ -1233,21 +1275,28 @@ export async function commitHistoryBatch(batch, response) {
       meta.put(stats);
     }
     // A download may have replaced the same queued identity during the fetch.
-    await Promise.all(tickets.map(async (ticket, index) => {
-      const key = [ACTIVE_GENERATION_ID, ...recordKey(records[index])];
-      const queued = await requestToPromise(outbox.get(key));
-      if (queued?.ticket === ticket) outbox.delete(key);
-    }));
-    if (!sync.seeded) {
+    if (tickets.length) {
+      const key = row => [ACTIVE_GENERATION_ID, ...recordKey(row)];
+      const range = IDBKeyRange.bound(key(records[0]), key(records.at(-1)));
+      const queued = await requestToPromise(outbox.getAll(range, tickets.length + 1));
+      const unchanged = queued.length === tickets.length && queued.every((row, i) =>
+        row.ticket === tickets[i] && !compareCompoundKeys(recordKey(row), recordKey(records[i])));
+      if (unchanged) outbox.delete(range);
+      else await Promise.all(tickets.map(async (ticket, i) => {
+        const id = key(records[i]);
+        if ((await requestToPromise(outbox.get(id)))?.ticket === ticket) outbox.delete(id);
+      }));
+    }
+    if (!sync.seeded && !batch.fetchOnly) {
       sync.after = batch.more ? batch.after : null;
       sync.seeded = !batch.more;
     }
     const pending = await requestToPromise(outbox.getAllKeys(syncRange(), 1));
-    const more = batch.more || response.more || pending.length > 0;
+    const more = !!batch.fetchOnly || batch.more || response.more || pending.length > 0;
     const continuing = sync.more || !snapshot.seeded;
     sync.sent = (continuing ? sync.sent || 0 : 0) + records.length;
     sync.received = (continuing ? sync.received || 0 : 0) + rows.length;
-    Object.assign(sync, { cursor, error: "", failures: 0, retryAt: 0, more });
+    Object.assign(sync, { cursor: batch.fetchOnly ? sync.cursor : cursor, error: "", failures: 0, retryAt: 0, more });
     if (!more) sync.lastSuccess = Date.now();
     meta.put(added ? revisedActivePointer(pointer) : pointer);
     return { added, more };

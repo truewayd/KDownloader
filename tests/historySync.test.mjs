@@ -38,6 +38,23 @@ test("standalone Relay deployment shares the client limits and initializes its b
   } finally { db.close(); }
 });
 
+test("one-time Relay migration preserves encrypted rows, epochs and sequence gaps", async t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const schema = await readFile(new URL("../sync-worker/schema.sql", import.meta.url), "utf8");
+  const migrate = await readFile(new URL("../sync-worker/migrate-v3.sql", import.meta.url), "utf8");
+  db.exec(schema.split("CREATE INDEX IF NOT EXISTS history_bucket")[0].replace("sender TEXT,", ""));
+  db.exec("INSERT INTO history VALUES(37,'test','0123','opaque')");
+  const read = () => db.prepare("SELECT seq,vault,identity,record,value FROM history CROSS JOIN epoch").all();
+  const before = read();
+  db.exec(migrate);
+  assert.throws(() => db.exec(migrate), /duplicate column/);
+  db.exec(schema);
+  assert.deepEqual(read(), before);
+  assert.equal(db.prepare("SELECT sender FROM history").get().sender, null);
+  assert.equal(db.prepare("INSERT INTO history(vault,identity,record) VALUES('test','abc','data')").run().lastInsertRowid, 38);
+});
+
 test("worker authenticates before querying, isolates vaults and paginates idempotent batches", async t => {
   const db = new DatabaseSync(":memory:");
   t.after(() => db.close());
@@ -54,7 +71,8 @@ test("worker authenticates before querying, isolates vaults and paginates idempo
     },
   };
   assert.equal((await worker.fetch(new Request(origin + "/v1/history"), env)).status, 404);
-  const send = (body, key = token) => worker.fetch(new Request(origin + "/v2/history", {
+  assert.equal((await worker.fetch(new Request(origin + "/v2/history"), env)).status, 404);
+  const send = (body, key = token) => worker.fetch(new Request(origin + "/v3/history", {
     method: body ? "POST" : "GET",
     headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -62,35 +80,60 @@ test("worker authenticates before querying, isolates vaults and paginates idempo
   assert.equal((await send(undefined, "x")).status, 401);
   const { epoch } = await (await send()).json();
   const sync = { epoch, keys: await historyKeys(recovery, epoch, keyId) };
-  const post = (records, cursor = 0) => send({ records, cursor, epoch, keyId });
+  const sender = crypto.randomUUID(), peer = crypto.randomUUID();
+  const post = (records, cursor = 0, device = sender) => send({ op: "sync", sender: device, records, cursor, epoch, keyId });
   assert.equal((await post([row(1), { ...row(2), source: "invalid" }])).status, 400);
-  assert.equal((await post(Array(257).fill(row(0)))).status, 400);
-  assert.equal((await send({ records: [], cursor: 0, epoch: "stale", keyId })).status, 409);
-  assert.equal((await send({ records: [], cursor: 0, epoch, keyId: hash("bad") })).status, 409);
+  assert.equal((await post(Array(client.HISTORY_SYNC_LIMIT + 1).fill(row(0)))).status, 400);
+  assert.equal((await send({ op: "summary", epoch: "stale", keyId })).status, 409);
+  assert.equal((await send({ op: "summary", epoch, keyId: hash("bad") })).status, 409);
   assert.deepEqual((await (await post([])).json()).changes, []);
-  const rows = Array.from({ length: 256 }, (_, i) => row(i));
-  assert.equal((await post(await sealHistory(sync, rows))).status, 200);
-  const response = await (await post(await sealHistory(sync, [row(0), { ...row(0), source: "coomerfans" }]))).json();
+  const rows = Array.from({ length: client.HISTORY_SYNC_LIMIT }, (_, i) => row(i));
+  const sealed = await sealHistory(sync, rows);
+  const first = await (await post(sealed)).json();
+  assert.deepEqual(first.changes, []);
+  assert.equal(first.cursor, rows.length);
+  const summary = async () => (await send({ op: "summary", epoch, keyId })).json();
+  const snapshot = await summary();
+  assert.deepEqual(await summary(), snapshot);
+  const replay = await (await post(await sealHistory(sync, [row(0), { ...row(0), source: "coomerfans" }]))).json();
+  assert.deepEqual(replay.changes, []);
+  assert.ok(replay.cursor > first.cursor);
+  const response = await (await post([], 0, peer)).json();
   assert.equal(response.more, true);
+  assert.equal(response.cursor, first.cursor);
   assert.deepEqual((await openHistory(sync, response.changes)).map(c => c.record), rows);
   assert.doesNotMatch(JSON.stringify(db.prepare("SELECT * FROM history").all()), /userId|postId|coomerfans|kd2-/);
-  const next = await (await post([], response.changes.at(-1).seq)).json();
+  const next = await (await post([], response.cursor, peer)).json();
   assert.equal(next.changes.length, 1);
   assert.equal((await openHistory(sync, next.changes))[0].record.source, "coomerfans");
   const other = await (await send(undefined, second)).json();
-  const empty = await (await send({ records: [], cursor: 0, epoch: other.epoch, keyId }, second)).json();
+  const empty = await (await send({ op: "sync", sender, records: [], cursor: 0, epoch: other.epoch, keyId }, second)).json();
   assert.deepEqual(empty.changes, []);
+  const ids = sealed.map(r => r.id).sort();
+  const diff = await (await send({ op: "ids", epoch, keyId, buckets: Object.keys(snapshot.hashes), tip: snapshot.tip, after: "" })).json();
+  assert.deepEqual(diff.ids, ids);
+  for (const [bucket, digest] of Object.entries(snapshot.hashes)) {
+    assert.equal(digest, hash(ids.filter(id => id.startsWith(bucket)).join("")));
+  }
+  const updated = await summary();
+  assert.equal(updated.tip, replay.cursor);
+  assert.equal(Object.keys(updated.hashes).filter(b => updated.hashes[b] !== snapshot.hashes[b]).length, 1);
+  const fetch = { op: "fetch", ids: [ids[0]], tip: snapshot.tip, epoch, keyId };
+  assert.equal((await (await send(fetch)).json()).changes[0].record.id, ids[0]);
+  assert.equal((await send({ ...fetch, epoch: other.epoch, tip: 0 }, second)).status, 409);
+  assert.equal((await send({ ...fetch, ids: [ids[0], ids[0]] })).status, 400);
+  assert.equal((await post([], replay.cursor + 1)).status, 409);
 });
 
 test("sync uses only an authorized HTTPS origin and rejects redirects and cookies", async t => {
   globalThis.chrome = { permissions: { contains: async p => p.origins[0] === origin + "/*" } };
   t.after(() => { delete globalThis.chrome; });
   const mock = t.mock.method(globalThis, "fetch", async (url, options) => {
-    assert.equal(url, origin + "/v2/history");
+    assert.equal(url, origin + "/v3/history");
     assert.equal(options.credentials, "omit");
     assert.equal(options.redirect, "error");
     assert.equal(options.headers.Authorization, "Bearer " + token);
-    return Response.json({ version: 2, epoch: "main.abc", keyId });
+    return Response.json({ version: 3, epoch: "main.abc", keyId, tip: 0 });
   });
   for (const bad of ["http://example.org", origin + "/path", origin + "?a", "https://*.example.org", "https://a@b.org"]) {
     await assert.rejects(requestHistorySync({ token, origin: bad }));

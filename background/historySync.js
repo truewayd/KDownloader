@@ -1,8 +1,11 @@
-import { HISTORY_SYNC_ALARM, HISTORY_SYNC_WAKE } from "./constants.js";
+import { HISTORY_SYNC_ALARM, HISTORY_SYNC_WAKE, HISTORY_SYNC_LIMIT } from "./constants.js";
 import { loadGistConfig, withConfigMutation } from "./config.js";
-import { readHistorySelection, readHistorySync, setHistorySync, nextHistoryBatch, commitHistoryBatch, failHistoryBatch } from "./db.js";
+import {
+  readHistorySelection, readHistorySync, setHistorySync, nextHistoryBatch, commitHistoryBatch, failHistoryBatch,
+  historyKeyPage, queueHistoryDiff,
+} from "./db.js";
 import { requestHistorySync } from "./network.js";
-import { historyKeys, openHistory, sealHistory } from "./historyCrypto.js";
+import { historyKeys, openHistory, sealHistory, historyIdentity, bucketDigest } from "./historyCrypto.js";
 
 let running;
 let configRevision = 0;
@@ -73,7 +76,7 @@ export async function connectHistorySync(input) {
   const keys = await historyKeys(input.recovery, probe.epoch, probe.keyId);
   await withConfigMutation(async () => {
     if (revision !== configRevision || (await readHistorySelection()).provider !== "relay") throw Error("changed");
-    await setHistorySync({ origin, token, epoch: probe.epoch, keys }, previous?.id || null);
+    await setHistorySync({ origin, token, epoch: probe.epoch, keys, remoteEmpty: probe.tip === 0 }, previous?.id || null);
     await schedule();
     await chrome.alarms.create(HISTORY_SYNC_WAKE, { delayInMinutes: 0.5 });
   });
@@ -98,9 +101,104 @@ export function disconnectHistorySync() {
   return selectHistoryProvider("off", true);
 }
 
+const validId = id => typeof id === "string" && /^[a-f0-9]{64}$/.test(id);
+const request = (sync, body) => requestHistorySync(sync, { epoch: sync.epoch, keyId: sync.keys.keyId, ...body });
+
+async function localBuckets(sync) {
+  const buckets = new Map();
+  let after = null;
+  for (;;) {
+    const keys = await historyKeyPage(sync.id, after);
+    if (!keys.length) return buckets;
+    after = keys.at(-1);
+    const ids = await Promise.all(keys.map(key =>
+      historyIdentity(sync.keys, key[0] === "pawchive" ? ["default", ...key.slice(1)] : key)));
+    ids.forEach((id, i) => {
+      const prefix = id.slice(0, 2);
+      if (!buckets.has(prefix)) buckets.set(prefix, new Map());
+      buckets.get(prefix).set(id, keys[i]);
+    });
+  }
+}
+
+async function fetchMissing(sync, tip, ids, progress) {
+  const pending = new Set(ids);
+  while (pending.size) {
+    const response = await request(sync, { op: "fetch", tip, ids: [...pending] });
+    if (!response.changes.length) throw Error("invalid");
+    for (const { seq, record } of response.changes) {
+      if (seq > tip || !pending.delete(record?.id)) throw Error("invalid");
+    }
+    if (response.more !== !!pending.size) throw Error("invalid");
+    response.changes = await openHistory(sync, response.changes);
+    if (!await commitHistoryBatch({ sync, records: [], tickets: [], fetchOnly: true }, response)) throw Error("changed");
+    progress();
+  }
+}
+
+// Only advance the cursor once every remote-only envelope is authenticated and
+// local-only rows are durable. A restart can safely repeat an unfinished diff.
+async function reconcile(sync, progress) {
+  const { tip, hashes } = await request(sync, { op: "summary" });
+  if (!hashes || typeof hashes !== "object" || Array.isArray(hashes) || tip < sync.cursor ||
+      Object.entries(hashes).some(([b, hash]) => !/^[a-f0-9]{2}$/.test(b) || !validId(hash)) ||
+      !!tip !== !!Object.keys(hashes).length) throw Error("invalid");
+  const local = await localBuckets(sync);
+  for (const [bucket, rows] of local) {
+    if (hashes[bucket] && await bucketDigest([...rows.keys()]) === hashes[bucket]) {
+      local.delete(bucket);
+      delete hashes[bucket];
+    }
+  }
+  const buckets = Object.keys(hashes);
+  if (buckets.length) {
+    let after = "", missing = [];
+    const remote = new Map(buckets.map(bucket => [bucket, []]));
+    for (;;) {
+      const { ids, more } = await request(sync, { op: "ids", tip, buckets, after });
+      if (!Array.isArray(ids) || !ids.length || ids.length > 4096 || typeof more !== "boolean") throw Error("invalid");
+      for (const id of ids) {
+        if (!validId(id) || id <= after || !remote.has(id.slice(0, 2))) throw Error("invalid");
+        after = id;
+        const bucket = id.slice(0, 2);
+        remote.get(bucket).push(id);
+        if (!local.get(bucket)?.delete(id)) missing.push(id);
+        if (missing.length === HISTORY_SYNC_LIMIT) {
+          await fetchMissing(sync, tip, missing, progress);
+          missing = [];
+        }
+      }
+      if (!more) break;
+    }
+    for (const [bucket, ids] of remote) {
+      if (!ids.length || await bucketDigest(ids) !== hashes[bucket]) throw Error("integrity");
+    }
+    if (missing.length) await fetchMissing(sync, tip, missing, progress);
+  }
+  let keys = [];
+  for (const rows of local.values()) {
+    for (const key of rows.values()) {
+      keys.push(key);
+      if (keys.length === HISTORY_SYNC_LIMIT) {
+        await queueHistoryDiff(sync.id, keys);
+        keys = [];
+      }
+    }
+  }
+  if (keys.length) await queueHistoryDiff(sync.id, keys);
+  return commitHistoryBatch({ sync, records: [], tickets: [], more: false },
+    { version: 3, epoch: sync.epoch, changes: [], cursor: tip, more: false });
+}
+
 async function exchange(manual, startup) {
   const started = Date.now();
-  for (let i = 0; i < (manual ? 1 : 12) && Date.now() - started < 18000; i++) {
+  let lastUpdate = started;
+  const progress = () => {
+    if (Date.now() - lastUpdate < 350) return;
+    lastUpdate = Date.now();
+    notifySyncChange();
+  };
+  while (Date.now() - started < 180000) {
     const batch = await nextHistoryBatch();
     if (!batch) return;
     const { sync, records } = batch;
@@ -111,14 +209,18 @@ async function exchange(manual, startup) {
     }
     try {
       if (!sync.keys) throw Error("key");
-      const response = await requestHistorySync(sync, {
-        cursor: sync.cursor, epoch: sync.epoch, keyId: sync.keys.keyId, records: await sealHistory(sync, records),
+      if (!sync.seeded && !sync.after && !sync.remoteEmpty && records.length) {
+        if (!(await reconcile(sync, progress))?.more) return;
+        progress();
+        continue;
+      }
+      const response = await request(sync, {
+        op: "sync", sender: sync.id, cursor: sync.cursor, records: await sealHistory(sync, records),
       });
-      if (response.epoch !== sync.epoch || response.keyId !== sync.keys.keyId) throw Error("epoch");
       response.changes = await openHistory(sync, response.changes);
       const result = await commitHistoryBatch(batch, response);
       if (!result?.more) return;
-      if (!manual) notifySyncChange();
+      progress();
     } catch (error) {
       await failHistoryBatch(sync.id, errorCode(error));
       const current = await readHistorySync();
@@ -139,7 +241,12 @@ export async function runHistorySync(manual = false, startup = false) {
     });
     notifySyncChange();
   }
-  await running;
+  if (manual) {
+    let timer;
+    try {
+      await Promise.race([running, new Promise(resolve => { timer = setTimeout(resolve, 8000); })]);
+    } finally { clearTimeout(timer); }
+  } else await running;
   return historySyncStatus();
 }
 

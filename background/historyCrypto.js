@@ -32,9 +32,16 @@ export async function historyKeys(recovery, epoch, expected) {
   return { keyId, encryption, identity };
 }
 
-async function identityOf(keys, row) {
-  const tuple = [row.source, row.service, row.userId, row.postId];
+export async function historyIdentity(keys, tuple) {
   return hex(await crypto.subtle.sign("HMAC", keys.identity, utf8.encode(JSON.stringify(tuple))));
+}
+
+function identityOf(keys, row) {
+  return historyIdentity(keys, [row.source, row.service, row.userId, row.postId]);
+}
+
+export async function bucketDigest(ids) {
+  return hex(await crypto.subtle.digest("SHA-256", utf8.encode(ids.sort().join(""))));
 }
 
 function algorithm(epoch, id, iv) {

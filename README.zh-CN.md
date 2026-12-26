@@ -49,7 +49,11 @@ KDownloader 是一个零运行时依赖的 Chrome Manifest V3 扩展，用于发
 
 ### Relay
 
-任何实现 [Relay v2 API](sync-worker/API.md) 的 HTTPS 服务都可以同步 KDownloader 历史。在「高级设置 → 下载历史云同步 → Relay」中粘贴本机的 `kdr-` 导入码，核对显示的 Relay 地址，再点击「连接并同步」。扩展会自动附加 `/v2/history`。
+任何实现 [Relay v3 API](sync-worker/API.md) 的 HTTPS 服务都可以同步 KDownloader 历史。在「高级设置 → 下载历史云同步 → Relay」中粘贴本机的 `kdr-` 导入码，核对显示的 Relay 地址，再点击「连接并同步」。扩展会自动附加 `/v3/history`。
+
+**升级已有 Relay** 时，请把所有设备更新到 KDownloader 4.0 或更高版本。备份 D1，按 [部署说明](sync-worker/SETUP.txt) 执行一次[迁移脚本](sync-worker/migrate-v3.sql)，复用原数据库和机密部署 v3。旧接口停用，原设备令牌、恢复密钥和导入码继续有效。
+
+日常同步只传新增记录。两端都有历史时，重连先比较分组摘要，仅对有差异的分组查缺并传输缺少的密文，已有帖子保留本地状态。
 
 导入码包含 Relay 地址、设备令牌和共用恢复密钥，**请像密码一样妥善保管**。校验值可以发现复制错误，无法加密导入码或验证服务方身份。每台设备使用不同的导入码，便于单独撤销。扩展在本机解析导入码，认证时只向 Relay 发送设备令牌。
 
@@ -75,10 +79,10 @@ KDownloader 是一个零运行时依赖的 Chrome Manifest V3 扩展，用于发
    node sync-worker/import-codes.mjs ../kd-relay-private https://relay.example.com
    ```
 
-   两台设备分别使用 `device-1-kdr.txt` 和 `device-2-kdr.txt` 中的导入码。请勿将导入码填入部署向导。手动配置或使用 3.10.1 版时，分别使用 `device-1.txt` 和 `device-2.txt` 中的令牌，共用 `recovery-key.txt` 中的恢复密钥。
+   两台设备分别使用 `device-1-kdr.txt` 和 `device-2-kdr.txt` 中的导入码。请勿将导入码填入部署向导。手动配置时，分别使用 `device-1.txt` 和 `device-2.txt` 中的令牌，共用 `recovery-key.txt` 中的恢复密钥。
 4. **确认同步并备份。** 等待状态显示「已同步」。请单独备份恢复密钥，服务器无法找回。清空本机历史会断开 Relay，重新连接后可从云端补回缺失记录。
 
-如果向导未提示输入机密，请在 Worker 设置中添加 `DEVICE_KEYS` 机密并重新部署。未携带令牌访问 `/v2/history` 返回 401 属正常现象。也可参考 [Wrangler 手动部署与设备撤销说明](sync-worker/SETUP.txt)。服务器可见请求时间、记录数量和大小。撤销令牌可以阻止后续访问，设备已有的本地副本仍会保留。
+如果向导未提示输入机密，请在 Worker 设置中添加 `DEVICE_KEYS` 机密并重新部署。未携带令牌访问 `/v3/history` 返回 401 属正常现象。也可参考 [Wrangler 手动部署与设备撤销说明](sync-worker/SETUP.txt)。服务器可见请求时间、记录数量和大小。撤销令牌可以阻止后续访问，设备已有的本地副本仍会保留。
 
 ### 构建与加载
 
@@ -192,7 +196,7 @@ truedown-cli.exe exit
 
 ```text
 background/       KDownloader Service Worker 与 RPC 处理器
-sync-worker/      Relay v2 API、参考服务端与部署模板
+sync-worker/      Relay v3 API、参考服务端与部署模板
 content/          站点集成、共享内容 UI 与路由监听
 popup/            扩展日常操作弹窗
 shared/           扩展页面 UI 基础组件、国际化与图标精灵

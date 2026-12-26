@@ -148,7 +148,7 @@
   "relayCodeCopied": { "message": "Import code copied. Keep it private." },
   "relayCopyFailed": { "message": "Could not copy the code. Check clipboard access." },
   "cloudHelp": {
-    "message": "Use any service compatible with the Relay v2 API. KDownloader encrypts history locally and checks for missing posts every five minutes. Back up your recovery key. Disconnecting to switch methods removes local sync keys and keeps your history."
+    "message": "Use any service compatible with the Relay v3 API. KDownloader encrypts history locally and checks for missing posts every five minutes. Back up your recovery key. Disconnecting to switch methods removes local sync keys and keeps your history."
   },
   "cloudKey": {
     "message": "Shared recovery key (kd2-...)"

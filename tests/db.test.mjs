@@ -424,7 +424,7 @@ function sortedRecords(records) {
 }
 
 const cloud = { origin: "https://sync.example", token: "a".repeat(64), epoch: "main.v1" };
-const page = (changes = []) => ({ version: 2, epoch: cloud.epoch, changes, more: false });
+const page = (changes = [], cursor = changes.at(-1)?.seq ?? 0) => ({ version: 3, epoch: cloud.epoch, changes, more: false, cursor });
 
 test("local choice survives imports and blocks Gist when Relay is selected or connected", async () => {
   globalThis.indexedDB = new FakeIndexedDB();
@@ -457,20 +457,20 @@ test("local choice survives imports and blocks Gist when Relay is selected or co
   assert.equal((await db.getHistoryStats()).records, 1);
 });
 
-test("Relay progress counts committed pages and resets the scan after imports", async () => {
+test("Relay progress survives imports and queues just the new identities", async () => {
   const db = await loadDBModule();
-  await db.importDB(importPayload(Array.from({ length: 258 }, (_, i) => record({ postId: String(i) }))));
+  await db.importDB(importPayload(Array.from({ length: 770 }, (_, i) => record({ postId: String(i) }))));
   await db.setHistorySync(cloud);
-  assert.equal((await db.readHistorySync(true)).remaining, 258);
+  assert.equal((await db.readHistorySync(true)).remaining, 770);
   const batch = await db.nextHistoryBatch();
   await db.commitHistoryBatch(batch, page([{ seq: 1, record: batch.records[0] }]));
   const state = await db.readHistorySync(true);
-  assert.deepEqual([state.sent, state.received, state.remaining], [256, 1, 2]);
+  assert.deepEqual([state.sent, state.received, state.remaining], [768, 1, 2]);
   await db.failHistoryBatch(state.id, "network");
-  assert.equal((await db.readHistorySync(true)).sent, 256);
+  assert.equal((await db.readHistorySync(true)).sent, 768);
   await db.importDB(importPayload([record({ postId: "extra" })]));
   const reset = await db.readHistorySync(true);
-  assert.deepEqual([reset.sent, reset.received, reset.remaining], [0, 0, 259]);
+  assert.deepEqual([reset.sent, reset.received, reset.remaining, reset.pending], [768, 1, 3, 1]);
   await db.clearDB();
   assert.equal((await db.readHistorySelection()).provider, "off");
 });
@@ -492,13 +492,13 @@ test("history sync seeds, merges missing rows and never acknowledges newer write
   assert.equal(batch.records.length, 1);
   assert.equal(batch.records[0].postId, "new");
   await db.markMultipleDownloaded([record({ postId: "new", totalCount: 4 })]);
-  await db.commitHistoryBatch(batch, page());
+  await db.commitHistoryBatch(batch, page([], 3));
   const retry = await db.nextHistoryBatch();
   assert.equal(retry.records[0].totalCount, 4);
   await assert.rejects(db.commitHistoryBatch(retry, page([{ seq: 3, record: other }])), /cursor/);
   await assert.rejects(db.commitHistoryBatch(retry, page([{ seq: 4, record: { source: "other" } }])));
   assert.equal((await db.readHistorySync(true)).pending, 1);
-  await db.commitHistoryBatch(retry, page());
+  await db.commitHistoryBatch(retry, page([], 3));
   assert.equal((await db.readHistorySync(true)).pending, 0);
   assert.equal((await db.getHistoryStats()).records, 3);
   assert.ok(!(await db.exportDB()).includes(cloud.token));
@@ -516,7 +516,7 @@ test("imports invalidate pending sync scans and clear prevents stale resurrectio
   assert.equal((await db.getHistoryStats()).records, 2);
   await db.importDB(importPayload([record({ postId: "import" })]));
   const next = await db.nextHistoryBatch();
-  assert.equal(next.records.length, 3);
+  assert.deepEqual(next.records.map(r => r.postId), ["import"]);
   await db.failHistoryBatch(next.sync.id, "network");
   assert.ok((await db.readHistorySync()).retryAt > Date.now());
   await db.clearDB();

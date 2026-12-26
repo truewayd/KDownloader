@@ -49,11 +49,15 @@ Settings and the popup show the current Gist step or Relay record counts. Pulls 
 
 ### Relay
 
-Any HTTPS service implementing the [Relay v2 API](sync-worker/API.md) can sync KDownloader history. In **Advanced settings → History sync → Relay**, paste your device's `kdr-` import code, verify the displayed Relay origin, then select **Connect and sync**. The extension adds `/v2/history` automatically.
+Any HTTPS service implementing the [Relay v3 API](sync-worker/API.md) can sync KDownloader history. In **Advanced settings → History sync → Relay**, paste your device's `kdr-` import code, verify the displayed Relay origin, then select **Connect and sync**. The extension adds `/v3/history` automatically.
 
 The import code contains the Relay address, device token and shared recovery key. **Treat it like a password.** Its checksum detects copying errors. It does not encrypt the code or authenticate the provider. Use a separate code for each device. KDownloader decodes it locally and sends only the device token for authentication.
 
 Already have credentials? Choose **Manual entry** and fill in all three fields. Before connecting, you can select **Copy device import code** for your private backup. Connected devices cannot export the original recovery key.
+
+**Upgrading an existing Relay** requires KDownloader 4.0 or later on every device. Back up D1, apply [the one-time migration](sync-worker/migrate-v3.sql) once, then deploy the v3 server with the existing DB and secret as described in [SETUP.txt](sync-worker/SETUP.txt). The old endpoint is retired. Keep your credentials and existing import codes.
+
+Routine sync exchanges only new records. When reconnecting two populated stores, the client compares grouped identity hashes and transfers only missing encrypted records. Existing posts keep their local status.
 
 #### Deploy the reference Relay on Cloudflare
 
@@ -75,10 +79,10 @@ The [GPL-3.0 source](sync-worker/) includes the [Worker](sync-worker/worker.js),
    node sync-worker/import-codes.mjs ../kd-relay-private https://relay.example.com
    ```
 
-   Use `device-1-kdr.txt` on one device and `device-2-kdr.txt` on the other. Never submit these codes to the deployment wizard. For manual setup or version 3.10.1, use the matching `device-1.txt` or `device-2.txt` and the same `recovery-key.txt`.
+   Use `device-1-kdr.txt` on one device and `device-2-kdr.txt` on the other. Never submit these codes to the deployment wizard. For manual setup, use the matching `device-1.txt` or `device-2.txt` and the same `recovery-key.txt`.
 4. **Verify and back up.** Wait for **Synced**. Back up the recovery key separately. Clearing local history disconnects Relay. Reconnecting can restore missing records. The server cannot recover a lost key.
 
-If the wizard skips the secret, add `DEVICE_KEYS` as a Worker secret and redeploy. A 401 response at `/v2/history` without a token is expected. See [manual Wrangler setup and device revocation](sync-worker/SETUP.txt) for troubleshooting. The server sees request timing, record counts and sizes. Revoking a token blocks future requests but cannot erase local copies.
+If the wizard skips the secret, add `DEVICE_KEYS` as a Worker secret and redeploy. A 401 response at `/v3/history` without a token is expected. See [manual Wrangler setup and device revocation](sync-worker/SETUP.txt) for troubleshooting. The server sees request timing, record counts and sizes. Revoking a token blocks future requests but cannot erase local copies.
 
 ### Build and load
 
@@ -173,7 +177,7 @@ For a remote listener, configure a specific interface with `TRUEDOWN_ADDR`, opt 
 
 ```text
 background/       KDownloader service worker and RPC handlers
-sync-worker/      Relay v2 API, reference server and deployment template
+sync-worker/      Relay v3 API, reference server and deployment template
 content/          Site integration, shared content UI, and route watching
 popup/            Daily-use extension popup
 shared/           Extension-page UI primitives, i18n, and icon sprite

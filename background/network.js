@@ -9,7 +9,7 @@ export async function requestHistorySync({ origin, token }, batch) {
   if (url.origin !== origin || url.protocol !== "https:" || url.port || url.hostname.includes("*")
       || !/^[a-f0-9]{64}$/.test(token)) throw Error("invalid");
   if (!await chrome.permissions.contains({ origins: [origin + "/*"] })) throw Error("permission");
-  const response = await fetch(origin + "/v2/history", {
+  const response = await fetch(origin + "/v3/history", {
     method: batch ? "POST" : "GET",
     headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
     body: batch ? JSON.stringify(batch) : undefined,
@@ -23,11 +23,13 @@ export async function requestHistorySync({ origin, token }, batch) {
     throw Error("network");
   }
   const data = JSON.parse(await readLimitedResponseText(response, HISTORY_SYNC_BYTES + 1024, "Sync"));
-  if (data?.version !== 2 || typeof data.epoch !== "string" || !/^[a-z0-9.-]{1,96}$/.test(data.epoch)
+  if (data?.version !== 3 || typeof data.epoch !== "string" || !/^[a-z0-9.-]{1,96}$/.test(data.epoch)
       || !/^[a-f0-9]{64}$/.test(data.keyId)
-      || (batch && (!Array.isArray(data.changes) || data.changes.length > HISTORY_SYNC_LIMIT))) {
+      || ((!batch || batch.op === "summary") && (!Number.isSafeInteger(data.tip) || data.tip < 0))
+      || (["sync", "fetch"].includes(batch?.op) && (!Array.isArray(data.changes) || data.changes.length > HISTORY_SYNC_LIMIT))) {
     throw Error("invalid");
   }
+  if (batch && (data.epoch !== batch.epoch || data.keyId !== batch.keyId)) throw Error("epoch");
   return data;
 }
 

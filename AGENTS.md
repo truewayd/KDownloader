@@ -32,7 +32,7 @@ Read the [KDownloader extension contract](docs/kdownloader-agent-contract.md) be
 
 History source identities must never fork beyond exactly two namespaces (`default` and `coomerfans`). History file imports and Gist downloads only add missing post identities. Preserve local records on conflict and keep explicit history clearing separate.
 
-History sync is optional and end-to-end encrypted. Request only the selected HTTPS origin at connection time. Keep device tokens, recovery keys and deployment IDs outside distributable files. Validate the Worker protocol with `node --test tests/historySync.test.mjs tests/db.test.mjs`. Deploy Workers independently of extension releases from a directory without private files.
+History sync is optional and end-to-end encrypted. Request only the selected HTTPS origin at connection time. Keep device tokens, recovery keys and deployment IDs outside distributable files. Validate the Worker protocol with `node --test tests/historySync.test.mjs tests/db.test.mjs`. Deploy the Relay independently of extension releases from a directory without private files. Serve only Relay v3. Use sync-worker/schema.sql for new databases and sync-worker/migrate-v3.sql exactly once for existing v2 databases. Preserve the vault epoch, sequence, identities, encrypted envelopes and credentials.
 
 History sync uses a device-local choice of off, manual plaintext Gist or encrypted Relay. Enforce the choice in privileged handlers. A connected Relay takes priority over the legacy Gist flag. Keep `sync-worker/` independently deployable from the Cloudflare button and check protocol limits against the client.
 

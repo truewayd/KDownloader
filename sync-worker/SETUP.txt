@@ -6,7 +6,19 @@ initializes DB before publishing the Worker. The checked-in wrangler.toml
 uses a placeholder ID for the template. For manual deployment follow the
 instructions below with a private wrangler.jsonc instead.
 
-Use a dedicated Worker and an empty D1 database. Download history is
+Upgrade an existing v2 deployment once, before running the normal deploy
+script. Back up the database, keep the same binding and DEVICE_KEYS
+secret, and run these commands from a clean deployment directory.
+
+  wrangler d1 execute DB --remote --file migrate-v3.sql --config wrangler.jsonc
+  wrangler deploy --keep-vars --config wrangler.jsonc
+
+The migration adds a sender column, a bucket index and a digest cache.
+It deliberately fails on a second run. Verify the original row count,
+epoch and maximum sequence. Update every client to KDownloader 4.0 or
+later. The server only accepts /v3/history. Keep existing import codes.
+
+For a new deployment use a dedicated Worker and an empty D1 database. Download history is
 encrypted locally. The server sees record counts, sizes, request timing,
 opaque keyed post identities and ciphertext. File and Gist exports remain
 plaintext. Local history remains readable on the device.
@@ -46,7 +58,7 @@ Run these commands from sync-worker with Wrangler 4 and Node 24.
    device-2-kdr.txt, verify the displayed address and choose Connect and sync.
    Codes contain the token and recovery key. Keep them private. You can also
    enter the HTTPS origin, device token and shared recovery key manually.
-   The first sync walks local history and pulls remote records in pages.
+   Reconnection compares identity groups and transfers missing records.
    Each side keeps existing rows even if the status differs. A completed
    marker describes a handled post, not file availability on this machine.
    If a token is revoked, the vault changes or the database is replaced,
