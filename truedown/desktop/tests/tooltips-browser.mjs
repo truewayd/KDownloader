@@ -147,11 +147,26 @@ if (process.argv.includes("--serve")) {
             const geometry = await page.locator("#workspace-traffic").evaluate(node => {
               const speed = node.querySelector("#workspace-speed");
               return { overflow: node.scrollWidth > node.clientWidth, clipped: speed.scrollWidth > speed.clientWidth,
+                width: speed.clientWidth, required: speed.scrollWidth, value: speed.textContent,
                 chartVisible: node.querySelector("#workspace-chart").checkVisibility(),
                 icons: [...node.querySelectorAll("svg.icon")].filter(icon => icon.checkVisibility()).length };
             });
             assert.equal(geometry.overflow, false, `${scenario}/${mode}: traffic overflow`);
-            assert.equal(geometry.clipped, false, `${scenario}/${mode}: speed must fit`);
+            assert.equal(geometry.clipped, false, `${scenario}/${mode}: speed must fit ${JSON.stringify(geometry)}`);
+            if (mode !== "expanded") {
+              const wide = await page.locator("#workspace-speed").evaluate(speed => {
+                const available = speed.closest("#workspace-traffic").clientWidth;
+                speed.style.letterSpacing = "3px";
+                try {
+                  return { available, width: speed.clientWidth, required: speed.scrollWidth,
+                    height: speed.clientHeight, lines: speed.scrollHeight };
+                } finally {
+                  speed.style.removeProperty("letter-spacing");
+                }
+              });
+              assert.ok(wide.width === wide.available && wide.required <= wide.available && wide.lines <= wide.height,
+                `${scenario}/${mode}: wide glyphs fit the compact rail ${JSON.stringify(wide)}`);
+            }
             assert.equal(geometry.chartVisible, mode === "expanded", `${scenario}/${mode}: speed chart visibility`);
             assert.equal(geometry.icons, mode === "expanded" ? 1 : 0);
           } else if (scenario !== "idle") {

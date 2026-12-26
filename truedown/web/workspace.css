@@ -176,8 +176,16 @@
 #workspace-speed { overflow: hidden; text-overflow: ellipsis; color: var(--kd-icon); font: inherit; }
 .sidebar-collapsed #workspace-traffic { justify-content: center; gap: 0; font-size: 11px; }
 .sidebar-collapsed #workspace-traffic .traffic-speed > .icon { display: none; }
-.sidebar-collapsed #workspace-traffic .traffic-speed { margin: 0; flex-shrink: 1; max-width: 100%; }
-.sidebar-collapsed #workspace-speed { white-space: normal; line-height: 1.15; text-align: center; }
+.sidebar-collapsed #workspace-traffic .traffic-speed { display: block; width: 100%; max-width: 100%; }
+.sidebar-collapsed #workspace-speed {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+  line-height: 16px;
+  overflow: visible;
+  text-overflow: clip;
+}
 #workspace-suggestions { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
 .workspace-notice { position: relative; display: flex; align-items: center; min-width: 0; }
 .suggestion-copy { display: grid; min-width: 0; gap: 2px; }
