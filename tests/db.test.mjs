@@ -483,16 +483,22 @@ test("Relay checkpoint handles offline additions, peer changes, failed uploads a
     },
   };
   const calls = [];
+  const transfers = [];
   let fail = false;
+  let dropReply = false;
   t.mock.method(globalThis, "fetch", async (url, options) => {
     const body = options.body && JSON.parse(options.body);
     calls.push(body?.op || "probe");
+    if (body?.op === "sync") transfers.push([body.cursor, body.records.length]);
     if (fail && body?.records?.length) return new Response(null, { status: 503 });
-    return worker.fetch(new Request(url, options), env);
+    const response = await worker.fetch(new Request(url, options), env);
+    if (dropReply && body?.op === "sync") throw Error("lost response");
+    return response;
   });
   const reconnect = async () => {
     await sync.selectHistoryProvider("relay");
     calls.length = 0;
+    transfers.length = 0;
     const status = await sync.connectHistorySync({ ...cloud, recovery });
     if (!status.seeded || status.more || status.pending) return sync.runHistorySync(true);
     return status;
@@ -537,20 +543,65 @@ test("Relay checkpoint handles offline additions, peer changes, failed uploads a
   await reconnect();
   assert.deepEqual(calls, ["probe", "sync"]);
   await verifyHashes();
+  const checkpoint = (await db.readHistorySync()).cursor;
   await sync.disconnectHistorySync();
   await addPeer("peer2");
   await db.importDB(importPayload([posts[4], record({ postId: "import" })]));
   await reconnect();
-  assert.deepEqual(calls, ["probe", "summary", "ids", "fetch", "sync"]);
+  assert.deepEqual(calls, ["probe", "sync"]);
+  assert.deepEqual(transfers, [[checkpoint, 1]]);
   await verifyHashes();
   assert.equal((await db.getHistoryStats()).records, 24);
   assert.equal(await db.getDownloadedStatus("patreon", "creator-1", "0", "default"), "partial");
   assert.ok(!(await db.exportDB()).includes(keyId));
+  const beforeRetry = (await db.readHistorySync()).cursor;
+  await sync.disconnectHistorySync();
+  await addPeer("overlap");
+  await db.markDownloaded(record({ postId: "overlap", status: "partial" }));
+  await db.markDownloaded(record({ postId: "offline" }));
+  dropReply = true;
+  assert.equal((await reconnect()).error, "network");
+  assert.equal((await db.readHistorySync()).cursor, beforeRetry);
+  await sync.disconnectHistorySync();
+  dropReply = false;
+  await addPeer("after-loss");
+  await reconnect();
+  assert.deepEqual(calls, ["probe", "sync"]);
+  assert.deepEqual(transfers, [[beforeRetry, 2]]);
+  assert.equal((await db.getHistoryStats()).records, 27);
+  assert.equal(await db.getDownloadedStatus("patreon", "creator-1", "overlap", "default"), "partial");
+  await verifyHashes();
+
+  // Interrupt a pull after its first page. The journal only contains a remote row.
+  const beforePull = (await db.readHistorySync()).cursor;
+  await addPeer("first-page");
+  await addPeer("second-page");
+  const partial = await db.nextHistoryBatch();
+  const first = sql.prepare("SELECT seq, identity FROM history WHERE seq>? ORDER BY seq LIMIT 1").get(beforePull);
+  partial.incoming = [first.identity];
+  await db.commitHistoryBatch(partial, {
+    ...page([{ seq: first.seq, record: record({ postId: "first-page" }) }]), epoch: peer.epoch, more: true,
+  });
+  await sync.disconnectHistorySync();
+  await reconnect();
+  assert.deepEqual(transfers, [[beforePull, 0]]);
+  assert.equal((await db.getHistoryStats()).records, 29);
+  await verifyHashes();
+
+  // With no trusted checkpoint the group comparison is still required.
+  await sync.disconnectHistorySync();
+  await db.setHistorySync({ ...cloud, epoch: "other", keys: { keyId } });
+  await sync.disconnectHistorySync();
+  await addPeer("unseen");
+  await db.markDownloaded(record({ postId: "missing" }));
+  await reconnect();
+  assert.deepEqual(calls, ["probe", "summary", "ids", "fetch", "sync"]);
+  await verifyHashes();
   await sync.disconnectHistorySync();
   await db.clearDB();
   await reconnect();
   assert.deepEqual(calls, ["probe", "sync"]);
-  assert.equal((await db.getHistoryStats()).records, 24);
+  assert.equal((await db.getHistoryStats()).records, 31);
   await verifyHashes();
   await sync.disconnectHistorySync();
   sql.exec("UPDATE epoch SET value='another'; DELETE FROM history");
