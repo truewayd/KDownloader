@@ -283,6 +283,43 @@
       <article class="kd-panel panel-wide">
         <div class="kd-panel-heading">
           <svg class="kd-icon"><use href="shared/icons.svg#icon-cloud"></use></svg>
+          <h2 data-i18n="cloudHistory">History sync</h2>
+        </div>
+        <div class="form-grid two">
+          <p class="field-help field-span-all" data-i18n="cloudHelp">Your device encrypts history before upload. Back up the shared recovery key separately.</p>
+          <label class="field">
+            <span data-i18n="cloudServer">Worker URL</span>
+            <input id="cloud-origin" class="kd-input" type="url" maxlength="256" spellcheck="false" placeholder="https://sync.example.workers.dev">
+          </label>
+          <label class="field" id="cloud-credential">
+            <span data-i18n="cloudToken">Device token</span>
+            <input id="cloud-token" class="kd-input" type="password" maxlength="64" autocomplete="off" spellcheck="false">
+          </label>
+          <label class="field field-span-all" id="cloud-key-field">
+            <span data-i18n="cloudKey">Shared recovery key</span>
+            <input id="cloud-key" class="kd-input" type="password" maxlength="68" autocomplete="off" spellcheck="false">
+          </label>
+          <div class="field field-span-all">
+            <span id="cloud-status" role="status" aria-live="polite"></span>
+          </div>
+          <div class="button-row">
+            <button type="button" id="cloud-connect" class="kd-button secondary">
+              <span data-i18n="cloudConnect">Connect and sync</span>
+            </button>
+            <button type="button" id="cloud-disconnect" class="kd-button secondary kd-hidden">
+              <span data-i18n="cloudDisconnect">Disconnect</span>
+            </button>
+            <button type="button" id="cloud-run" class="kd-button secondary kd-hidden">
+              <svg class="kd-button-icon"><use href="shared/icons.svg#icon-refresh"></use></svg>
+              <span data-i18n="cloudRun">Sync now</span>
+            </button>
+          </div>
+        </div>
+      </article>
+
+      <article class="kd-panel panel-wide">
+        <div class="kd-panel-heading">
+          <svg class="kd-icon"><use href="shared/icons.svg#icon-cloud"></use></svg>
           <h2 data-i18n="gistSyncTitle">GitHub Gist Sync</h2>
         </div>
         <div class="form-grid two">

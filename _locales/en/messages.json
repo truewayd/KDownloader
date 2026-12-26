@@ -121,6 +121,69 @@
   "cacheKemonoAction": {
     "message": "Cache Kemono"
   },
+  "cloudHistory": {
+    "message": "Download history sync"
+  },
+  "cloudHelp": {
+    "message": "History is encrypted on this device before upload. Missing posts merge every five minutes. Each device remembers its keys until disconnected. Back up the shared recovery key separately. The server cannot recover it. Gist and file exports remain unencrypted."
+  },
+  "cloudKey": {
+    "message": "Shared recovery key (kd2-...)"
+  },
+  "cloudWrongKey": {
+    "message": "The recovery key is missing or does not match this vault. Check your backup."
+  },
+  "cloudIntegrity": {
+    "message": "Encrypted history verification failed. Sync progress has not advanced."
+  },
+  "cloudServer": {
+    "message": "Worker URL"
+  },
+  "cloudToken": {
+    "message": "Device token"
+  },
+  "cloudConnect": {
+    "message": "Connect and sync"
+  },
+  "cloudRun": {
+    "message": "Sync now"
+  },
+  "cloudDisconnect": {
+    "message": "Disconnect"
+  },
+  "cloudOff": {
+    "message": "Disconnected"
+  },
+  "cloudReady": {
+    "message": "Up to date"
+  },
+  "cloudBusy": {
+    "message": "Syncing in batches. You can close this page."
+  },
+  "cloudInvalid": {
+    "message": "Check the HTTPS origin and 64-character device token."
+  },
+  "cloudNetwork": {
+    "message": "Sync service unavailable. Check your connection."
+  },
+  "cloudAuth": {
+    "message": "Device token invalid or revoked."
+  },
+  "cloudEpoch": {
+    "message": "Cloud database changed. Verify it before reconnecting."
+  },
+  "cloudPermission": {
+    "message": "Server access denied. Reconnect and grant access."
+  },
+  "cloudPending": {
+    "message": "$1 queued"
+  },
+  "cloudLast": {
+    "message": "Last synced $1"
+  },
+  "cloudRetry": {
+    "message": "Retry at $1"
+  },
   "gistSyncTitle": {
     "message": "GitHub Gist Sync"
   },
@@ -361,7 +424,7 @@
     "message": "Restore advanced settings to defaults? Download history will not be cleared."
   },
   "clearHistoryConfirm": {
-    "message": "This will permanently delete all download history. Continue?"
+    "message": "Permanently clear local history and disconnect history sync? Cloud records will remain."
   },
   "cancelAction": {
     "message": "Cancel"

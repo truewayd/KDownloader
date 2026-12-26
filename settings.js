@@ -362,6 +362,81 @@ async function importWatchList(file) {
   return true;
 }
 
+let cloudTimer;
+let cloudRequest = 0;
+
+function cloudError(code) {
+  if (code === "key") return t("cloudWrongKey");
+  if (code === "integrity") return t("cloudIntegrity");
+  const keys = { invalid: "cloudInvalid", auth: "cloudAuth", permission: "cloudPermission", epoch: "cloudEpoch" };
+  return t(Object.hasOwn(keys, code) ? keys[code] : "cloudNetwork");
+}
+
+function renderCloud(status) {
+  clearTimeout(cloudTimer);
+  const connected = status.enabled;
+  $("cloud-origin").readOnly = connected;
+  if (connected) $("cloud-origin").value = status.origin;
+  for (const id of ["cloud-connect", "cloud-credential", "cloud-key-field"]) $(id).classList.toggle("kd-hidden", connected);
+  for (const id of ["cloud-run", "cloud-disconnect"]) $(id).classList.toggle("kd-hidden", !connected);
+  const text = $("cloud-status");
+  if (!connected) {
+    text.textContent = t("cloudOff");
+    return;
+  }
+  const busy = status.running || !status.seeded || status.more || status.pending;
+  const parts = [status.error ? cloudError(status.error) : t(busy ? "cloudBusy" : "cloudReady")];
+  if (status.pending) parts.push(t("cloudPending", [String(status.pending)]));
+  if (status.lastSuccess) parts.push(t("cloudLast", [new Date(status.lastSuccess).toLocaleString()]));
+  if (status.retryAt) parts.push(t("cloudRetry", [new Date(status.retryAt).toLocaleTimeString()]));
+  text.textContent = parts.join(" · ");
+  cloudTimer = setTimeout(loadCloudStatus, busy ? 5000 : 30000);
+}
+
+async function loadCloudStatus() {
+  const request = ++cloudRequest;
+  try {
+    const { status } = await sendMessage({ action: "historySync.status" });
+    if (request === cloudRequest) renderCloud(status);
+  } catch {
+    if (request === cloudRequest) $("cloud-status").textContent = t("cloudNetwork");
+  }
+}
+
+async function cloudAction(action) {
+  ++cloudRequest;
+  clearTimeout(cloudTimer);
+  try {
+    let config;
+    if (action === "connect") {
+      const value = $("cloud-origin").value.trim();
+      const token = $("cloud-token").value.trim();
+      const recovery = $("cloud-key").value.trim();
+      if (!/^kd2-[a-f0-9]{64}$/.test(recovery)) throw Error("key");
+      if (!/^https:\/\/[a-z0-9.-]+\/?$/i.test(value) || !/^[a-f0-9]{64}$/.test(token)) throw Error("invalid");
+      const origin = new URL(value).origin;
+      const granted = await chrome.permissions.request({ origins: [origin + "/*"] });
+      if (!granted) throw Error("permission");
+      config = { origin, token, recovery };
+    }
+    $("cloud-status").textContent = t("cloudBusy");
+    let { status } = await sendMessage({ action: "historySync." + action, config }, 22000, { retries: 0 });
+    if (action === "connect") {
+      $("cloud-token").value = "";
+      $("cloud-key").value = "";
+      renderCloud(status);
+      clearTimeout(cloudTimer);
+      ({ status } = await sendMessage({ action: "historySync.run" }, 22000, { retries: 0 }));
+    }
+    renderCloud(status);
+    if (status.error) showToast(cloudError(status.error), "error");
+    else showToast(t(!status.enabled ? "cloudOff" : status.more || status.running || !status.seeded || status.pending ? "cloudBusy" : "cloudReady"));
+  } catch (error) {
+    await loadCloudStatus();
+    showToast(cloudError(error.message), "error");
+  }
+}
+
 async function loadGist(generation) {
   const { config } = await sendMessage({ action: "gist.getConfig" });
   if (!isCurrentLoad(generation)) return;
@@ -433,6 +508,7 @@ async function loadAll() {
       loadExternalLinkFilter(generation),
       loadWatch(generation),
       loadGist(generation),
+      loadCloudStatus(),
       loadCreators(generation),
       loadLinkHandling(generation),
     ]);
@@ -645,6 +721,11 @@ function bindEvents() {
   $("creators-update-kemono")?.addEventListener("click", () =>
     updateCreatorCache("kemono.cr", "creators-kemono-meta")
   );
+  for (const action of ["connect", "run", "disconnect"]) {
+    $("cloud-" + action)?.addEventListener("click", event => {
+      withBusyButton(event.currentTarget, () => cloudAction(action));
+    });
+  }
   $("gist-upload")?.addEventListener("click", (event) => {
     withBusyButton(event.currentTarget, async () => {
       try {
@@ -691,6 +772,7 @@ function bindEvents() {
     await withBusyButton(button, async () => {
       try {
         await sendMessage({ action: "db.clear" });
+        await loadCloudStatus();
         showToast(t("historyCleared"));
       } catch (err) {
         showToast(err.message || "Clear failed", "error");

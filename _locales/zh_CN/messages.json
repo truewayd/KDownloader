@@ -121,6 +121,69 @@
   "cacheKemonoAction": {
     "message": "缓存 Kemono"
   },
+  "cloudHistory": {
+    "message": "下载历史云同步"
+  },
+  "cloudHelp": {
+    "message": "历史在本机加密后上传，每 5 分钟补充缺失的帖子。设备会记住密钥，断开连接时清除。请单独备份共用的恢复密钥，服务器无法找回。Gist 和文件导出仍为明文。"
+  },
+  "cloudKey": {
+    "message": "共用恢复密钥（kd2- 开头）"
+  },
+  "cloudWrongKey": {
+    "message": "恢复密钥缺失或与此同步库不匹配，请核对备份。"
+  },
+  "cloudIntegrity": {
+    "message": "密文校验失败，已保留原同步进度。"
+  },
+  "cloudServer": {
+    "message": "Worker 地址"
+  },
+  "cloudToken": {
+    "message": "设备令牌"
+  },
+  "cloudConnect": {
+    "message": "连接并同步"
+  },
+  "cloudRun": {
+    "message": "立即同步"
+  },
+  "cloudDisconnect": {
+    "message": "断开连接"
+  },
+  "cloudOff": {
+    "message": "未连接"
+  },
+  "cloudReady": {
+    "message": "已同步"
+  },
+  "cloudBusy": {
+    "message": "正在分批同步，可关闭此页"
+  },
+  "cloudInvalid": {
+    "message": "请检查 HTTPS 地址和 64 位设备令牌"
+  },
+  "cloudNetwork": {
+    "message": "同步服务不可用，请检查连接"
+  },
+  "cloudAuth": {
+    "message": "设备令牌无效或已撤销"
+  },
+  "cloudEpoch": {
+    "message": "云端数据库已变更，请核实后重新连接"
+  },
+  "cloudPermission": {
+    "message": "未获得服务器访问权限，请重新连接并授权"
+  },
+  "cloudPending": {
+    "message": "新增待上传 $1 条"
+  },
+  "cloudLast": {
+    "message": "上次完成于 $1"
+  },
+  "cloudRetry": {
+    "message": "下次重试 $1"
+  },
   "gistSyncTitle": {
     "message": "GitHub Gist 同步"
   },
@@ -361,7 +424,7 @@
     "message": "将高级设置恢复为默认值？下载历史不会被清除。"
   },
   "clearHistoryConfirm": {
-    "message": "这会永久删除全部下载历史，是否继续？"
+    "message": "这会永久删除本机下载历史并断开历史云同步，云端记录保留。是否继续？"
   },
   "cancelAction": {
     "message": "取消"

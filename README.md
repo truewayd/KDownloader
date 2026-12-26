@@ -23,6 +23,8 @@ This repository hosts two independently developed and released projects. KDownlo
 
 ## KDownloader
 
+[Self-hosted encrypted history sync](sync-worker/SETUP.txt) uses Cloudflare Workers and D1. Enter the HTTPS origin, an individual device token and the shared recovery key in advanced settings. Select Connect and sync and grant access to that host. Keep a separate recovery key backup. Missing posts merge automatically. Clearing local history disconnects sync. Reconnecting restores missing records. File and Gist exports remain unencrypted.
+
 KDownloader is a dependency-free Chrome Manifest V3 extension for discovering, collecting, and downloading creator content.
 
 ### Highlights

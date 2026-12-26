@@ -27,6 +27,8 @@ KDownloader 是一个零运行时依赖的 Chrome Manifest V3 扩展，用于发
 
 ### 主要功能
 
+- [自部署历史云同步](sync-worker/SETUP.txt) 使用 Cloudflare Workers 和 D1。在高级设置中填写 HTTPS 地址、设备专属令牌和共用恢复密钥，点击“连接并同步”并授权。历史在本机加密后上传，自动补充缺失的帖子。清空本机历史会断开同步，重新连接会从云端补回记录。请单独备份恢复密钥，服务器无法找回。Gist 和文件导出仍为明文。
+
 - 支持 Kemono、Coomer、Pawchive、Cum.st 和 CoomerFans 的帖子与创作者下载，Kemono 和 Coomer 还支持收藏页标记。
 - Cum.st 可从弹窗搜索，也可将 `https://cum.st/creators/<服务>/<用户ID>` 粘贴到 Creator Fetch，选择增量、全量或仅导出外链（最多 10,000 帖）。整页下载按页面上该创作者的帖子卡片收集。与 Coomer 的同一帖子共用下载历史。监控和私信导出仅限 Pawchive。
 - 提供增量下载、全量抓取、外链导出和 Pawchive 私信导出等 Creator Fetch 模式。
