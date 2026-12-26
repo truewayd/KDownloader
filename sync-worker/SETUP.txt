@@ -1,0 +1,45 @@
+KDownloader history sync
+
+Use a dedicated Worker and an empty D1 database. Download history is
+encrypted locally. The server sees record counts, sizes, request timing,
+opaque keyed post identities and ciphertext. File and Gist exports remain
+plaintext. Local history remains readable on the device.
+
+Run these commands from sync-worker with Wrangler 4 and Node 24.
+
+1. Run wrangler login, then wrangler whoami to verify the destination.
+2. Copy wrangler.example.jsonc to wrangler.jsonc. Choose unused names.
+   Run wrangler d1 create kdownloader-sync --no-update-config and put the
+   returned ID in wrangler.jsonc. Keep DB as the binding name.
+3. Run wrangler d1 execute kdownloader-sync --remote --file schema.sql
+4. Create an empty private directory outside the repository. Restrict
+   access to the deploying user. Run this command from sync-worker.
+
+   node provision.mjs <absolute-path-to-private-directory>
+
+   Back up recovery-key.txt separately. Never upload this key or either
+   device token. Server authentication uses token hashes. The key ID in
+   bindings.json verifies that clients have the same random recovery key.
+5. Check that the deployment directory contains no tokens, key files or
+   backups. Wrangler may include extra files as modules. Check the bundle
+   with wrangler deploy --dry-run before deploying.
+
+   wrangler deploy --secrets-file <absolute-path-to-bindings.json>
+
+   To revoke a token, remove its SHA-256 hex digest from DEVICE_KEYS and
+   redeploy with the updated file. To add a device, generate a new random
+   32-byte hex token and add its digest with the same vault and keyId.
+   Do not replace the key for a populated vault. To change keys, use a
+   new vault and seed it from a trusted local history.
+6. Enter the HTTPS origin, a device-specific token and the shared recovery
+   key. Select Connect and sync and grant host access.
+   The first sync walks local history and pulls remote records in pages.
+   Each side keeps existing rows even if the status differs. A completed
+   marker describes a handled post, not file availability on this machine.
+   If a token is revoked, the vault changes or the database is replaced,
+   verify the destination and disconnect before connecting again.
+
+No Cloudflare account credentials belong in the extension. Do not commit
+device tokens, bindings, private configuration or local test profiles.
+Disconnect clears the local sync token, derived keys and cursor. Chrome site access can
+also be revoked separately in the extension's browser permissions.
