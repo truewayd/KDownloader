@@ -57,7 +57,7 @@ Already have credentials? Choose **Manual entry** and fill in all three fields. 
 
 **Upgrading an existing Relay** requires KDownloader 4.0 or later on every device. Back up D1, apply [the one-time migration](sync-worker/migrate-v3.sql) once, then deploy the v3 server with the existing DB and secret as described in [SETUP.txt](sync-worker/SETUP.txt). The old endpoint is retired. Keep your credentials and existing import codes.
 
-KDownloader 4.1 keeps a local index of 256 identity groups and a checkpoint after each completed sync. Reconnecting to the same Relay with no changes needs just one authenticated probe. If only one side changed, the client uploads offline additions or pulls newer records from the saved sequence. If both changed, the client compares group hashes and transfers missing records. Existing posts keep their local status.
+KDownloader keeps a local index of 256 identity groups and a checkpoint after each completed sync. Reconnecting to the same Relay with no changes needs just one authenticated probe. With a valid checkpoint, the next request uploads offline additions and pulls newer records together. Larger changes continue in pages. If both devices added the same post, the Relay keeps the first envelope and each device keeps its local status. When a checkpoint cannot be reused, populated stores compare group hashes to find missing records.
 
 Disconnecting clears the device token and derived keys. The local index, checkpoint and offline additions remain available for reconnection. Clearing history or changing the Relay address, vault epoch or key ID invalidates the index. The first sync after upgrading can take longer while the index is built. The Relay v3 server needs no changes.
 

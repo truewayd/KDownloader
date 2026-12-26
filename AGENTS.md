@@ -40,6 +40,8 @@ Treat `kdr-` import codes as secrets. Keep import and generation local and prese
 
 Keep the local Relay identity index scoped to the origin, epoch and key ID. Journal new identities in the history transaction even while disconnected. Only reuse a completed checkpoint after a fresh authenticated probe. Invalidate cached buckets on generation or scope changes and keep all reserved sessions inaccessible to import RPCs.
 
+When both sides advance, replay local additions and pull from the verified checkpoint in the same Relay exchange. Never advance the cursor to the probe tip before merging the returned changes. Exclude already received envelopes from journal replay.
+
 ## TrueDown Runtime
 
 Read the [TrueDown agent contract](docs/truedown-agent-contract.md) before changing TrueDown runtime, desktop, release behavior, or shared extension integration. It contains the existing runtime, packaging and platform requirements.
