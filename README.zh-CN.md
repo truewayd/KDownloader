@@ -27,8 +27,6 @@ KDownloader 是一个零运行时依赖的 Chrome Manifest V3 扩展，用于发
 
 ### 主要功能
 
-- [自部署历史云同步](sync-worker/SETUP.txt) 使用 Cloudflare Workers 和 D1。在高级设置中填写 HTTPS 地址、设备专属令牌和共用恢复密钥，点击“连接并同步”并授权。历史在本机加密后上传，自动补充缺失的帖子。清空本机历史会断开同步，重新连接会从云端补回记录。请单独备份恢复密钥，服务器无法找回。Gist 和文件导出仍为明文。
-
 - 支持 Kemono、Coomer、Pawchive、Cum.st 和 CoomerFans 的帖子与创作者下载，Kemono 和 Coomer 还支持收藏页标记。
 - Cum.st 可从弹窗搜索，也可将 `https://cum.st/creators/<服务>/<用户ID>` 粘贴到 Creator Fetch，选择增量、全量或仅导出外链（最多 10,000 帖）。整页下载按页面上该创作者的帖子卡片收集。与 Coomer 的同一帖子共用下载历史。监控和私信导出仅限 Pawchive。
 - 提供增量下载、全量抓取、外链导出和 Pawchive 私信导出等 Creator Fetch 模式。
@@ -37,6 +35,40 @@ KDownloader 是一个零运行时依赖的 Chrome Manifest V3 扩展，用于发
 - 可向仅限本机回环地址的 AB 兼容后端或 Gopeed 分发任务；全部失败后才会提供明确确认的 Chrome 下载回退。
 - 支持不过滤、工程分组和自定义后缀三种站点文件过滤模式；可从 TrueDown 读取 MEGA、Dropbox、Google Drive 共用的目录展开过滤器，不再反向覆盖 TrueDown。另支持外链过滤、创作者搜索缓存和可选的 GitHub Gist 同步。
 - 后端密钥与 Gist 密钥仅保存在扩展本地存储中。
+
+### 下载历史同步
+
+从 KDownloader 3.11 起，在高级设置的「本机同步方式」中选择**关闭**、**GitHub Gist** 或 **Relay**，选择后立即在本机生效。切换已连接的 Relay 前请先断开。旧版如果两种方式都已开启，优先保留已连接的 Relay。
+
+| 方式 | 使用方法 | 服务器保存的内容 |
+| --- | --- | --- |
+| GitHub Gist | 在设置或弹窗中手动上传、下载。首次上传可留空 ID，后续上传会覆盖该快照。 | 明文历史 |
+| [Relay](#relay) | 连接时、下载后及每隔 5 分钟自动补充缺失的帖子。 | 加密记录和不透明的帖子标识 |
+
+设置页和弹窗会显示 Gist 当前步骤或 Relay 已处理条数。云端总量未知时，进度条显示活动状态和已接收条数。导入遇到已有帖子时保留本机记录。文件导出仍为明文。
+
+### Relay
+
+任何实现 [Relay v2 API](sync-worker/API.md) 的 HTTPS 服务都可以同步 KDownloader 历史。已有 Relay 的用户，填写 Relay 地址（例如 `https://relay.example.com`）、本机设备令牌和共用恢复密钥，点击「连接并同步」即可。扩展会自动附加 `/v2/history`。建议每台设备使用独立令牌，方便单独撤销访问权限。
+
+#### 在 Cloudflare 一键部署参考实现
+
+[![部署到 Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/truewayd/KDownloader/tree/main/sync-worker)
+
+[Relay 源码（GPL-3.0）](sync-worker/) 包含 [Worker](sync-worker/worker.js)、[D1 建表脚本](sync-worker/schema.sql)和[本地密钥生成工具](sync-worker/provision.mjs)。[Cloudflare 部署向导](https://developers.cloudflare.com/workers/platform/deploy-buttons/)只会将这个子目录复制到你的 Git 账号。请先准备 Cloudflare 账号并连接 Git 服务。
+
+1. **首次在本机生成凭据。** 在仓库根目录用 Node.js 24 执行以下命令。请使用仓库外仅自己可访问的新目录。已有同步库请沿用原凭据。
+
+   ```sh
+   mkdir ../kd-relay-private
+   node sync-worker/provision.mjs ../kd-relay-private
+   ```
+
+2. **点击上方部署按钮。** 新建 Worker 和 D1 数据库，保留绑定名 `DB`。在 `DEVICE_KEYS` 机密字段中**只粘贴 `device-keys.txt` 的完整内容**，其中包含令牌摘要、同步库名称和密钥标识。请勿把设备令牌或恢复密钥填入 Cloudflare。构建命令留空，部署命令保留 `npm run deploy`，它会先初始化 D1 再发布 Worker。
+3. **逐台连接。** 选择 Relay，填写部署后的 HTTPS 地址，例如 `https://kdownloader-relay.example.workers.dev`，不要附加路径。每台设备分别使用 `device-1.txt` 或 `device-2.txt` 中的不同令牌，共用 `recovery-key.txt` 中的恢复密钥。点击「连接并同步」并授权该地址。3.10.1 版可直接使用原有的下载历史云同步表单。
+4. **确认同步并备份。** 等待状态显示「已同步」。请单独备份恢复密钥，服务器无法找回。清空本机历史会断开 Relay，重新连接后可从云端补回缺失记录。
+
+如果向导未提示输入机密，请在 Worker 设置中添加 `DEVICE_KEYS` 机密并重新部署。未携带令牌访问 `/v2/history` 返回 401 属正常现象。也可参考 [Wrangler 手动部署与设备撤销说明](sync-worker/SETUP.txt)。服务器可见请求时间、记录数量和大小。撤销令牌可以阻止后续访问，设备已有的本地副本仍会保留。
 
 ### 构建与加载
 
@@ -150,6 +182,7 @@ truedown-cli.exe exit
 
 ```text
 background/       KDownloader Service Worker 与 RPC 处理器
+sync-worker/      Relay v2 API、参考服务端与部署模板
 content/          站点集成、共享内容 UI 与路由监听
 popup/            扩展日常操作弹窗
 shared/           扩展页面 UI 基础组件、国际化与图标精灵

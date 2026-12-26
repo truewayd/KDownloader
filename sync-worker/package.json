@@ -1,0 +1,22 @@
+{
+  "name": "kdownloader-relay",
+  "private": true,
+  "type": "module",
+  "license": "GPL-3.0-only",
+  "scripts": {
+    "deploy": "wrangler d1 execute DB --remote --file=schema.sql --yes && wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "4.144.0"
+  },
+  "cloudflare": {
+    "bindings": {
+      "DEVICE_KEYS": {
+        "description": "Paste the entire contents of device-keys.txt from provision.mjs. Never enter a device token or recovery key."
+      },
+      "DB": {
+        "description": "Use a new D1 database for this Relay."
+      }
+    }
+  }
+}

@@ -4,6 +4,8 @@ import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import worker from "../sync-worker/worker.js";
+import * as relayLimits from "../sync-worker/limits.js";
+import * as client from "../background/constants.js";
 import { requestHistorySync } from "../background/network.js";
 import { historyKeys, openHistory, sealHistory } from "../background/historyCrypto.js";
 import { createConfigHandlers } from "../background/handlers/configHandlers.js";
@@ -16,6 +18,24 @@ const keyId = hash("KDownloader/v2/key/" + recovery);
 const row = postId => ({
   source: "default", service: "test", userId: "test", postId: String(postId), status: "complete",
   totalCount: 1, successCount: 1, failedCount: 0, updatedAt: "2026-12-26T04:00:00.000Z",
+});
+
+test("standalone Relay deployment shares the client limits and initializes its bound D1 database", async () => {
+  for (const key of ["HISTORY_SYNC_LIMIT", "HISTORY_SYNC_BYTES"]) assert.equal(relayLimits[key], client[key]);
+  const source = file => readFile(new URL("../sync-worker/" + file, import.meta.url), "utf8");
+  assert.doesNotMatch(await source("worker.js"), /from ["']\.\.\//);
+  assert.match(await source("wrangler.toml"), /binding = "DB"/);
+  assert.match(await source(".dev.vars.example"), /^DEVICE_KEYS=\{\}/);
+  const { scripts } = JSON.parse(await source("package.json"));
+  assert.match(scripts.deploy, /wrangler d1 execute DB --remote --file=schema.sql --yes && wrangler deploy/);
+  const db = new DatabaseSync(":memory:");
+  try {
+    const schema = await source("schema.sql");
+    db.exec(schema);
+    const epoch = db.prepare("SELECT value FROM epoch").get().value;
+    db.exec(schema);
+    assert.equal(db.prepare("SELECT value FROM epoch").get().value, epoch);
+  } finally { db.close(); }
 });
 
 test("worker authenticates before querying, isolates vaults and paginates idempotent batches", async t => {

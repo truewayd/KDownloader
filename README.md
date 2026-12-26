@@ -23,8 +23,6 @@ This repository hosts two independently developed and released projects. KDownlo
 
 ## KDownloader
 
-[Self-hosted encrypted history sync](sync-worker/SETUP.txt) uses Cloudflare Workers and D1. Enter the HTTPS origin, an individual device token and the shared recovery key in advanced settings. Select Connect and sync and grant access to that host. Keep a separate recovery key backup. Missing posts merge automatically. Clearing local history disconnects sync. Reconnecting restores missing records. File and Gist exports remain unencrypted.
-
 KDownloader is a dependency-free Chrome Manifest V3 extension for discovering, collecting, and downloading creator content.
 
 ### Highlights
@@ -37,6 +35,40 @@ KDownloader is a dependency-free Chrome Manifest V3 extension for discovering, c
 - Dispatches to loopback-only AB-compatible or Gopeed backends, with an explicit Chrome-download fallback after total failure.
 - Provides off, Engineering-group and custom suffix filters for supported site media. Optional authenticated synchronization reads TrueDown's shared MEGA, Dropbox and Google Drive folder filter into KDownloader, without overwriting TrueDown. Also includes external-link filtering, creator search caches, and optional GitHub Gist sync.
 - Keeps backend and Gist secrets in local-only extension storage.
+
+### History sync
+
+In KDownloader 3.11 and later, choose **Off**, **GitHub Gist** or **Relay** in Advanced settings. The choice applies immediately to this device. Disconnect an active Relay before switching. If an older profile has both enabled, the connected Relay takes priority.
+
+| Method | How it works | What the server stores |
+| --- | --- | --- |
+| GitHub Gist | Manual upload or download from settings or the popup. Leave the ID blank for the first upload. Upload replaces the snapshot. | Plaintext history |
+| [Relay](#relay) | Automatically merges missing posts on connection, after downloads and every five minutes. | Encrypted records and opaque identifiers |
+
+Settings and the popup show the current Gist step or Relay record counts. Pulls with an unknown total show activity and a received count. Existing local posts win on import. File exports remain plaintext.
+
+### Relay
+
+Any HTTPS service implementing the [Relay v2 API](sync-worker/API.md) can sync KDownloader history. If you already have a Relay, enter its origin (for example, `https://relay.example.com`), your device token and the shared recovery key. Select **Connect and sync**. KDownloader adds `/v2/history` automatically. Use a different token on each device so you can revoke access individually.
+
+#### Deploy the reference Relay on Cloudflare
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/truewayd/KDownloader/tree/main/sync-worker)
+
+The [GPL-3.0 source](sync-worker/) includes the [Worker](sync-worker/worker.js), [D1 schema](sync-worker/schema.sql) and [local key generator](sync-worker/provision.mjs). The [Cloudflare deployment wizard](https://developers.cloudflare.com/workers/platform/deploy-buttons/) copies just this directory to your Git account. You need a Cloudflare account and a connected Git provider.
+
+1. **Generate credentials locally once.** From the repository root, run the following with Node.js 24. Use a new private directory outside the checkout. Reuse the original credentials for an existing vault.
+
+   ```sh
+   mkdir ../kd-relay-private
+   node sync-worker/provision.mjs ../kd-relay-private
+   ```
+
+2. **Click Deploy to Cloudflare.** Choose a new Worker and a new D1 database bound as `DB`. Paste **only the contents of `device-keys.txt`** into the `DEVICE_KEYS` secret. It contains token hashes, a vault name and a key identifier. Never paste the device tokens or recovery key into Cloudflare. Keep the build command empty and the deploy command as `npm run deploy` to initialize D1 and publish the Worker.
+3. **Connect each browser.** Select Relay and enter the HTTPS origin, such as `https://kdownloader-relay.example.workers.dev`, without a path. Give each device a different token from `device-1.txt` or `device-2.txt` and the same `recovery-key.txt`. Choose **Connect and sync** and grant access to that host. Version 3.10.1 uses the existing history sync form directly.
+4. **Verify and back up.** Wait for **Synced**. Back up the recovery key separately. Clearing local history disconnects Relay. Reconnecting can restore missing records. The server cannot recover a lost key.
+
+If the wizard skips the secret, add `DEVICE_KEYS` as a Worker secret and redeploy. A 401 response at `/v2/history` without a token is expected. See [manual Wrangler setup and device revocation](sync-worker/SETUP.txt) for troubleshooting. The server sees request timing, record counts and sizes. Revoking a token blocks future requests but cannot erase local copies.
 
 ### Build and load
 
@@ -131,6 +163,7 @@ For a remote listener, configure a specific interface with `TRUEDOWN_ADDR`, opt 
 
 ```text
 background/       KDownloader service worker and RPC handlers
+sync-worker/      Relay v2 API, reference server and deployment template
 content/          Site integration, shared content UI, and route watching
 popup/            Daily-use extension popup
 shared/           Extension-page UI primitives, i18n, and icon sprite

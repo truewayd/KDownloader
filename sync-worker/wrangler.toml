@@ -1,0 +1,13 @@
+name = "kdownloader-relay"
+main = "worker.js"
+compatibility_date = "2026-05-01"
+workers_dev = true
+preview_urls = false
+
+[observability]
+enabled = false
+
+[[d1_databases]]
+binding = "DB"
+database_name = "kdownloader-relay"
+database_id = "00000000-0000-0000-0000-000000000000"

@@ -1,4 +1,4 @@
-import { HISTORY_SYNC_LIMIT, HISTORY_SYNC_BYTES } from "../background/constants.js";
+import { HISTORY_SYNC_LIMIT, HISTORY_SYNC_BYTES } from "./limits.js";
 
 const encoder = new TextEncoder();
 const insert = `INSERT INTO history (vault, identity, record)
