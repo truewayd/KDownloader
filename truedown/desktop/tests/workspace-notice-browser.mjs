@@ -42,6 +42,7 @@ const server = http.createServer(async (request, response) => {
   }
   if (name === "/system/update/restart") { restarts++; response.end("{}"); return; }
   if (name === "/tasks") { response.end(JSON.stringify({ tasks: [], total: 0, summary })); return; }
+  if (name === "/queue/resume") { response.end('{"succeeded":[1,2,3,4]}'); return; }
   if (name === "/settings/runtime") {
     if (runtimeFail) { response.writeHead(503).end("offline"); return; }
     response.end(JSON.stringify({ globalDownloadLimitBps: limit, concurrentDownloads: 3 })); return;
@@ -60,6 +61,7 @@ const browser = await chromium.launch();
 try {
   for (const colorScheme of ["light", "dark"]) {
     state = idle;
+    summary = { done: 8, total: 8 };
     const context = await browser.newContext({ viewport: { width: 1080, height: 760 }, colorScheme, reducedMotion: "reduce" });
     await context.addInitScript(() => {
       window.__TRUEDOWN_PLATFORM__ = "windows";
@@ -69,6 +71,7 @@ try {
         calls.push({ command, args });
         if (command === "frame_state") return { maximized: false };
         if (command === "confirm_action") return confirmUpdate;
+        if (command === "task_clipboard_hint") return window.clipboardHint || null;
         if (command !== "core_request") return false;
         const response = await fetch(args.request.path, { method: args.request.method, body: args.request.body || undefined });
         return { status: response.status, owned: true, body: await response.text(), headers: {} };
@@ -78,9 +81,12 @@ try {
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
     await page.goto(origin);
-    await page.waitForFunction(() => systemUpdateState !== null);
+    await page.waitForFunction(() => systemUpdateState !== null && currentSummary.done === 8);
     assert.equal(await page.locator("#workspace-notice").isVisible(), false);
     assert.equal(await page.locator("#workspace-traffic").isVisible(), false);
+    const item = key => page.locator(`[data-suggestion="${key}"]`);
+    const shown = () => page.locator("[data-suggestion]:visible").evaluateAll(nodes => nodes.map(node => node.dataset.suggestion));
+    assert.deepEqual(await shown(), [], "old completed tasks are not a new event");
     assert.equal(await page.locator("#workspace-speed").textContent(), "0 B/s");
     assert.equal(await page.locator("#exit-truedown-btn").count(), 0);
     summary = { downloading: 2, downloadSpeed: 1048576, error: 0 };
@@ -91,7 +97,8 @@ try {
     assert.equal(await page.locator("#workspace-chart").isVisible(), true);
     assert.equal(await page.locator("#workspace-chart .speed-threshold").getAttribute("d"), "M6 7.00H294");
     assert.match(await page.locator("#workspace-chart .speed-tip").getAttribute("d"), /294,38.00/);
-    const trafficAction = page.locator("#workspace-notice-action");
+    const trafficAction = page.locator("#workspace-traffic-action");
+    assert.deepEqual(await shown(), ["traffic"]);
     const tooltip = "下载速度 1.0 MiB/s · 2 个任务正在下载 · 0 个任务出错 · 查看全部任务";
     assert.equal(await trafficAction.getAttribute("data-tooltip"), tooltip);
     assert.equal(await trafficAction.getAttribute("aria-label"), tooltip);
@@ -99,9 +106,10 @@ try {
     const englishTooltip = "Download speed 1.0 MiB/s · 2 downloading · 0 errors · View all tasks";
     assert.equal(await trafficAction.getAttribute("data-tooltip"), englishTooltip);
     assert.equal(await trafficAction.getAttribute("aria-label"), englishTooltip);
+    assert.equal(await item("traffic").locator(".suggestion-dismiss").getAttribute("aria-label"), "Dismiss for now");
     const writes = await page.evaluate(() => {
       const observer = new MutationObserver(() => {});
-      for (const id of ["workspace-limit-action", "workspace-notice"]) {
+      for (const id of ["workspace-suggestions", "workspace-notice-announcement"]) {
         observer.observe(document.getElementById(id), { subtree: true, attributes: true, childList: true, characterData: true });
       }
       for (let index = 0; index < 25; index++) renderWorkspaceNotice();
@@ -127,6 +135,11 @@ try {
     await page.evaluate(() => TrueDownI18n.setLanguage("zh-CN"));
     assert.equal(await page.locator("#workspace-limit-label").textContent(), "全局限速 2.0 MiB/s");
     assert.equal(await page.locator("#workspace-traffic").isVisible(), true, "limit supplements live speed");
+    assert.ok(await trafficAction.evaluate(button => {
+      const content = button.querySelector("#workspace-traffic").getBoundingClientRect();
+      const action = button.getBoundingClientRect();
+      return content.top >= action.top + 6 && content.bottom <= action.bottom - 6;
+    }), "the live chart and speed stay inside the clickable area");
     await page.locator("#workspace-limit-action").focus();
     await page.keyboard.press("Enter");
     assert.equal(await page.evaluate(() => calls.filter(call => call.command === "open_auxiliary").at(-1).args.kind), "settings");
@@ -143,15 +156,118 @@ try {
     });
     assert.equal((await page.locator("#workspace-chart .speed-line").getAttribute("d")).split(" L").length, 61);
     await page.screenshot({ path: path.join(screenshots, `${colorScheme}-limit.png`) });
+    summary = { ...summary, queued: 12, paused: 3, error: 1, total: 18 };
+    await page.evaluate(() => refreshAndSchedule(true));
+    assert.deepEqual(await shown(), ["failed", "traffic"]);
+    const copy = async revision => {
+      await page.evaluate(revision => {
+        window.clipboardHint = { revision, count: 2 };
+        window.dispatchEvent(new Event("focus"));
+      }, revision);
+      await item("clipboard").waitFor({ state: "visible", timeout: 4000 });
+    };
+    await copy(1);
+    assert.deepEqual(await shown(), ["clipboard", "failed"]);
+    await page.evaluate(() => TrueDownI18n.setLanguage("en"));
+    assert.equal(await item("clipboard").locator(".sidebar-action").getAttribute("aria-label"), "Add copied links · 2 links detected");
+    assert.equal(await item("failed").locator(".sidebar-action").getAttribute("aria-label"), "Review failures · 1 task failed");
+    assert.match(await trafficAction.getAttribute("aria-label"), /1 error · View all tasks/);
+    await page.evaluate(() => TrueDownI18n.setLanguage("zh-CN"));
+    await page.screenshot({ path: path.join(screenshots, `${colorScheme}-suggestions.png`) });
+    state = { ...idle, busy: "truedown" };
+    await page.evaluate(() => scheduleSystemUpdateRefresh(true));
+    await item("update").waitFor({ state: "visible" });
+    assert.deepEqual(await shown(), ["update", "clipboard"]);
+    await item("clipboard").locator(".suggestion-dismiss").click();
+    assert.deepEqual(await shown(), ["update", "failed"]);
+    await page.evaluate(() => { window.dispatchEvent(new Event("focus")); renderWorkspaceNotice(); });
+    await item("update").locator(".sidebar-action").focus();
+    await page.keyboard.press("Delete");
+    assert.deepEqual(await shown(), ["failed", "traffic"]);
+    assert.equal(await page.evaluate(() => document.activeElement.closest("[data-suggestion]")?.dataset.suggestion), "failed");
+    state = idle;
+    await page.evaluate(() => scheduleSystemUpdateRefresh(true));
+    await page.waitForFunction(() => !systemUpdateState.busy);
+    await copy(2);
+    await page.evaluate(() => { window.clipboardHint = { revision: 3, count: 1 }; });
+    await item("clipboard").locator(".sidebar-action").click();
+    const opens = () => page.evaluate(() => calls.filter(call => call.command === "open_auxiliary" && call.args.kind === "new-task").length);
+    assert.equal(await opens(), 0, "recheck the clipboard before acting");
+    await item("clipboard").locator(".sidebar-action").click();
+    assert.equal(await opens(), 1);
+    assert.deepEqual(await shown(), ["failed", "traffic"]);
+    await page.locator("#task-search").fill("pending search");
+    await item("failed").locator(".sidebar-action").focus();
+    await page.keyboard.press("Enter");
+    assert.equal(await page.locator("#task-filter").inputValue(), "error");
+    assert.equal(await page.locator("#task-search").inputValue(), "");
+    assert.equal(await page.locator("#task-search-clear").isVisible(), false);
+    await trafficAction.click();
+    assert.equal(await page.locator("#task-filter").inputValue(), "all");
+    summary.error = 0;
+    await page.evaluate(() => refreshAndSchedule(true));
+    summary.error = 2;
+    await page.evaluate(() => refreshAndSchedule(true));
+    assert.deepEqual(await shown(), ["failed", "traffic"]);
+    // Simulate a valid caption with the opposite client backing. WebView-only
+    // captures cannot establish the final appearance of a DWM composition.
+    await page.evaluate(dark => {
+      const root = document.documentElement;
+      root.dataset.material = "native";
+      root.style.backgroundColor = dark ? "white" : "black";
+      root.style.backgroundImage = "linear-gradient(var(--kd-bg) var(--native-titlebar-height), transparent var(--native-titlebar-height))";
+    }, colorScheme === "dark");
+    await page.screenshot({ path: path.join(screenshots, `${colorScheme}-opposite-backing.png`), animations: "disabled" });
+    const contrast = await page.evaluate(() => {
+      const ctx = document.createElement("canvas").getContext("2d");
+      const luminance = () => {
+        const channels = Array.from(ctx.getImageData(0, 0, 1, 1).data).slice(0, 3).map(v => v / 255)
+          .map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
+        return .2126 * channels[0] + .7152 * channels[1] + .0722 * channels[2];
+      };
+      return ["#settings-btn", ".nav-section-toggle", "#workspace-limit-action", ".primary-nav a[aria-current] .nav-count"].map(selector => {
+        const node = document.querySelector(selector);
+        const layers = [];
+        for (let parent = node; parent; parent = parent.parentElement) layers.unshift(getComputedStyle(parent).backgroundColor);
+        for (const color of layers) { ctx.fillStyle = color; ctx.fillRect(0, 0, 1, 1); }
+        const bg = luminance();
+        ctx.fillStyle = getComputedStyle(node).color;
+        ctx.fillRect(0, 0, 1, 1);
+        const text = luminance();
+        return [selector, (Math.max(text, bg) + .05) / (Math.min(text, bg) + .05), bg];
+      });
+    });
+    // Measure the plain rail separately from the selected row's tint.
+    const rail = contrast.find(([selector]) => selector === "#settings-btn")[2];
+    assert.ok(rail > .09 && rail < .6, JSON.stringify(contrast));
+    assert.ok(contrast.every(([, ratio]) => ratio >= 4.5), JSON.stringify(contrast));
+    console.log(colorScheme, "opposite backing contrast", contrast);
+    await page.evaluate(() => {
+      document.documentElement.style.removeProperty("background-color");
+      document.documentElement.style.removeProperty("background-image");
+      document.documentElement.dataset.material = "solid";
+    });
     await page.locator(".sidebar-toggle").click();
+    assert.deepEqual(await shown(), ["failed", "traffic"]);
     assert.equal(await page.locator("#workspace-limit-action").isVisible(), true);
     assert.match(await page.locator("#workspace-limit-action").getAttribute("aria-label"), /2.0 MiB\/s/);
     assert.equal(await page.locator("#workspace-speed").isVisible(), true);
     await page.setViewportSize({ width: 390, height: 700 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await page.screenshot({ path: path.join(screenshots, `${colorScheme}-limit-narrow.png`) });
+    await copy(4);
+    await item("clipboard").locator(".suggestion-dismiss").click();
+    assert.deepEqual(await shown(), ["failed", "traffic"], "dismiss works on the collapsed rail");
     await page.setViewportSize({ width: 1080, height: 760 });
     await page.locator(".sidebar-toggle").click();
+    await page.setViewportSize({ width: 820, height: 480 });
+    summary = { ...summary, downloading: 10000, queued: 10000, paused: 10000, error: 10000 };
+    await page.evaluate(() => refreshAndSchedule(true));
+    assert.deepEqual(await shown(), ["failed", "traffic"]);
+    assert.ok(await item("failed").evaluate(card => card.scrollWidth <= card.clientWidth && card.textContent.includes("10000")));
+    assert.ok(await page.locator("#workspace-limit-label").evaluate(label => label.scrollWidth <= label.clientWidth));
+    await page.screenshot({ path: path.join(screenshots, `${colorScheme}-large.png`) });
+    await page.setViewportSize({ width: 1080, height: 760 });
     limit = 4 * 1048576;
     await page.evaluate(() => scheduleSystemUpdateRefresh(true));
     await page.waitForFunction(() => document.getElementById("workspace-limit-label").textContent.includes("4.0 MiB/s"));
@@ -166,11 +282,37 @@ try {
     await page.evaluate(() => scheduleSystemUpdateRefresh(true));
     await page.waitForFunction(() => workspaceLimitRead === null);
     assert.equal(await page.locator("#workspace-limit-action").isVisible(), false);
+    summary = { paused: 4, total: 4 };
+    await page.evaluate(() => refreshAndSchedule(true));
+    assert.deepEqual(await shown(), ["paused"]);
+    await item("paused").locator(".sidebar-action").click();
+    assert.equal(await page.evaluate(() => calls.filter(c => c.args?.request?.path === "/queue/resume").length), 1);
+    summary = { done: 4, total: 4 };
+    await page.evaluate(() => refreshAndSchedule(true));
+    assert.deepEqual(await shown(), ["completed"]);
+    await item("completed").locator(".sidebar-action").click();
+    assert.equal(await page.locator("#task-filter").inputValue(), "done");
+    assert.deepEqual(await shown(), []);
+    summary = { done: 5, total: 7 };
+    await page.evaluate(() => refreshAndSchedule(true));
+    assert.equal(await page.locator("#completed-count").innerText(), "刚完成 1 项");
+    summary.done = 7;
+    await page.evaluate(() => refreshAndSchedule(true));
+    assert.equal(await page.locator("#completed-count").innerText(), "刚完成 3 项");
+    await copy(5);
+    assert.deepEqual(await shown(), ["clipboard", "completed"]);
+    await page.evaluate(() => {
+      clipboardExpiry = workspaceCompletion.expires = Date.now() - 1;
+      window.dispatchEvent(new Event("focus"));
+    });
+    assert.deepEqual(await shown(), [], "expired cards stay hidden on refocus with an unchanged clipboard");
+    await page.evaluate(() => showWorkspaceTasks("all"));
     limit = 2 * 1048576;
     summary = {};
     await page.evaluate(() => { refreshAndSchedule(true); scheduleSystemUpdateRefresh(true); });
     await page.waitForFunction(() => currentSummary.downloading === 0 && workspaceDownloadLimitBps > 0);
     assert.equal(await page.locator("#workspace-limit-action").isVisible(), false, "idle configured limits stay hidden");
+    assert.deepEqual(await shown(), []);
     limit = 0;
     // The real polling path must see progress even with an empty, filtered list.
     await page.locator("#task-search").fill("unrelated file");

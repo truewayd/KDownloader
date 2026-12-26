@@ -22,11 +22,22 @@
 [data-material="native"] .settings-nav { background: var(--native-chrome); }
 [data-material="native"] #settings-form { background: var(--kd-surface); }
 :root[data-platform="windows"] { --native-chrome: transparent; }
+/* A driver can expose the wrong backing color below a valid DWM caption.
+   Cover the rail and outer insets together, leaving the caption untouched. */
+:root[data-platform="windows"][data-material="native"]:is([data-native-window="main"], [data-native-window="settings"]) .app-shell {
+  background: color-mix(in srgb, var(--kd-bg) 72%, transparent);
+}
+:root[data-platform="windows"][data-material="native"] :is(.sidebar, .settings-nav) {
+  --kd-muted: color-mix(in srgb, var(--kd-text) 65%, var(--kd-subtle));
+}
+:root[data-platform="windows"][data-material="native"] :is(.primary-nav, .settings-nav) [aria-current] :is(.icon, .nav-count) {
+  color: color-mix(in srgb, var(--kd-icon) 36%, var(--kd-text));
+}
 /* Alpha overlays preserve the native material through hover and selection. */
 :root[data-material="native"] { --kd-secondary-hover: color-mix(in srgb, var(--kd-text) 8%, transparent); }
 [data-material="native"] :is(.primary-nav a, .sidebar-footer a, .sidebar-action, .settings-nav-link, .settings-search-result):hover { background: color-mix(in srgb, var(--kd-text) 6%, transparent); }
-[data-material="native"] :is(.primary-nav a, .sidebar-footer a, .settings-nav-link)[aria-current] { background: color-mix(in srgb, var(--kd-surface) 45%, transparent); }
-[data-material="native"] :is(.primary-nav a, .sidebar-footer a, .settings-nav-link)[aria-current]:hover { background: color-mix(in srgb, var(--kd-surface) 60%, transparent); }
+[data-material="native"] :is(.primary-nav a, .sidebar-footer a, .settings-nav-link)[aria-current] { background: color-mix(in srgb, var(--kd-accent) 18%, var(--kd-surface) 27%); }
+[data-material="native"] :is(.primary-nav a, .sidebar-footer a, .settings-nav-link)[aria-current]:hover { background: color-mix(in srgb, var(--kd-accent) 24%, var(--kd-surface) 36%); }
 [data-material="native"] .settings-search-field .kd-input { background: color-mix(in srgb, var(--kd-input) 45%, transparent); }
 [data-material="native"] .settings-search-field .kd-input:focus { background: color-mix(in srgb, var(--kd-input-focus) 65%, transparent); }
 @media (prefers-reduced-transparency: reduce), (forced-colors: active) {

@@ -144,26 +144,47 @@ fn apply(window: &WebviewWindow, enabled: bool, dark: bool) -> bool {
             && contrast.dwFlags & HCF_HIGHCONTRASTON == 0;
         // Focus notifications must not reapply an unchanged backdrop during
         // DWM's opening transition. A new HWND still needs its own attributes.
-        if use_mica && mica_matches(window, dark) {
+        let matches = if use_mica {
+            mica_matches(window, dark)
+        } else {
+            None
+        };
+        if matches == Some(true) {
             return true;
         }
-        if use_mica && window_vibrancy::apply_mica(window, Some(dark)).is_ok() {
+        // Older implementations may accept a legacy title-only attribute.
+        // Do not expose the client unless the full backdrop can be read back.
+        if matches == Some(false)
+            && window_vibrancy::apply_mica(window, Some(dark)).is_ok()
+            && mica_matches(window, dark) == Some(true)
+        {
             // Confirmations keep the standard OS caption, so they do not pass
             // through our custom frame's caption-only extension.
-            if window.label().starts_with("confirmation-") {
-                if let Ok(handle) = window.hwnd() {
+            if let Ok(handle) = window.hwnd() {
+                if !window.label().starts_with("confirmation-") {
+                    // Initialize the backing pixels below the caption on this HWND.
                     unsafe {
-                        DwmExtendFrameIntoClientArea(
+                        windows_sys::Win32::Graphics::Gdi::InvalidateRect(
                             handle.0,
-                            &MARGINS {
-                                cxLeftWidth: -1,
-                                ..Default::default()
-                            },
+                            std::ptr::null(),
+                            1,
                         );
                     }
+                    return true;
+                }
+                if unsafe {
+                    DwmExtendFrameIntoClientArea(
+                        handle.0,
+                        &MARGINS {
+                            cxLeftWidth: -1,
+                            ..Default::default()
+                        },
+                    )
+                } == 0
+                {
+                    return true;
                 }
             }
-            return true;
         }
         let _ = window_vibrancy::clear_mica(window);
         // Keep the caption aligned without pinning the WebView's system theme.
@@ -204,29 +225,35 @@ fn apply(window: &WebviewWindow, enabled: bool, dark: bool) -> bool {
 }
 
 #[cfg(windows)]
-fn mica_matches(window: &WebviewWindow, dark: bool) -> bool {
+pub(crate) fn main_backdrop(hwnd: windows_sys::Win32::Foundation::HWND) -> Option<bool> {
     use windows_sys::Win32::Graphics::Dwm::{
-        DwmGetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
-    };
-    let Ok(handle) = window.hwnd() else {
-        return false;
+        DwmGetWindowAttribute, DWMSBT_MAINWINDOW, DWMWA_SYSTEMBACKDROP_TYPE,
     };
     let mut backdrop: i32 = 0;
-    let mut current_dark: i32 = 0;
-    unsafe {
+    let result = unsafe {
         DwmGetWindowAttribute(
-            handle.0,
+            hwnd,
             DWMWA_SYSTEMBACKDROP_TYPE as u32,
             (&mut backdrop as *mut i32).cast(),
             4,
-        ) == 0
+        )
+    };
+    (result == 0).then_some(backdrop == DWMSBT_MAINWINDOW)
+}
+
+#[cfg(windows)]
+fn mica_matches(window: &WebviewWindow, dark: bool) -> Option<bool> {
+    use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
+    let handle = window.hwnd().ok()?;
+    let mut current_dark: i32 = 0;
+    Some(unsafe {
+        main_backdrop(handle.0)?
             && DwmGetWindowAttribute(
                 handle.0,
                 DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
                 (&mut current_dark as *mut i32).cast(),
                 4,
             ) == 0
-            && backdrop == 2
             && current_dark == i32::from(dark)
-    }
+    })
 }

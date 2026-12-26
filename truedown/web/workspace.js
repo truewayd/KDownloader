@@ -54,7 +54,7 @@ function initWorkspace() {
     });
   });
   document.querySelector(".sidebar")?.addEventListener("click", (event) => {
-    if (compactSidebar.matches && event.target.closest("a, #new-task-btn")) setSidebarCollapsed(true);
+    if (compactSidebar.matches && event.target.closest("a, #new-task-btn, [data-suggestion] .sidebar-action")) setSidebarCollapsed(true);
   });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && compactSidebar.matches) setSidebarCollapsed(true);

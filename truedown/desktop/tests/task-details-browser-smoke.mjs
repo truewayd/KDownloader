@@ -91,6 +91,40 @@ try {
     assert.match(await page.locator('#task-piece-map').getAttribute('aria-label'), /42.*96/);
     assert.ok((await page.locator('#task-info-grid').textContent()).includes('未报告'));
     await page.screenshot({ path: path.join(screenshots, `details-${width}-${colorScheme}.png`) });
+    const motion = await page.evaluate(() => {
+      const bar = document.getElementById("task-detail-progress");
+      const widths = [9.9, 10, 99.9, 100, 0].map(percent => {
+        renderTaskDetails({ ...fixtureTasks[0], status: percent === 100 ? "done" : "downloading",
+          totalLength: 1000, completedLength: percent * 10 });
+        if (Math.abs(bar.value - percent) > .001) throw new Error("stale progress after restart");
+        return bar.getBoundingClientRect().width;
+      });
+      renderTaskDetails(fixtureTasks[0]);
+      // Pause pending CSS transitions halfway through a new point and a rolling window.
+      const chart = document.getElementById("task-chart");
+      const line = chart.querySelector(".speed-line"), tip = chart.querySelector(".speed-tip");
+      const gaps = [];
+      try {
+        for (let second = 0; second < 64; second++) {
+          Object.defineProperty(performance, "now", { configurable: true, value: () => second * 1000 });
+          taskChart.sample(1, second % 2 ? 100 : 10, 100);
+          if (second > 0) {
+            for (const animation of chart.getAnimations({ subtree: true })) {
+              animation.pause();
+              animation.currentTime = 100;
+            }
+            const end = line.getPointAtLength(line.getTotalLength());
+            const dot = tip.getPointAtLength(0);
+            gaps.push(Math.hypot(end.x - dot.x, end.y - dot.y));
+          }
+          for (const animation of chart.getAnimations({ subtree: true })) animation.finish();
+          chart.getBoundingClientRect();
+        }
+      } finally { delete performance.now; taskChart.clear(); }
+      return { widths, maxGap: Math.max(...gaps) };
+    });
+    assert.ok(motion.maxGap < .1, JSON.stringify(motion));
+    assert.equal(new Set(motion.widths).size, 1, "percentage digit changes must not move the track");
     await page.evaluate(async () => {
       Object.assign(fixtureTasks[0], { updateDownload: true, outputName: "设置", error: "下载" });
       TrueDownI18n.setLanguage("en");
@@ -99,6 +133,9 @@ try {
     await page.waitForFunction(() => document.querySelector("#task-info-grid dd").textContent.startsWith("Application update"));
     assert.equal(await page.locator("#task-info-grid dt", { hasText: "File name" }).locator("+ dd").textContent(), "设置");
     assert.equal(await page.locator("#task-info-grid dd").last().textContent(), "下载");
+    assert.equal(await page.locator("#task-transfer-summary").textContent(), "2 connections");
+    assert.match(await page.locator("#task-piece-map").getAttribute("aria-label"), /^42 of 96 pieces complete/);
+    assert.equal(await page.locator("#task-piece-map > span").first().getAttribute("data-tooltip"), "Pieces 1–3 · 3 of 3 complete");
     await page.evaluate(() => {
       Object.assign(fixtureTasks[0], { updateDownload: false, outputName: "Task 1.zip", error: "", transfer: { available: false } });
       TrueDownI18n.setLanguage("zh-CN");

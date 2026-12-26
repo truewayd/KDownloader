@@ -211,7 +211,7 @@ async function verifyAppearance(pages, scheme, forcedColors = "none", reducedTra
       if (!state || state.darkResult !== 0 || Boolean(state.dark) !== (scheme === "dark")) return false;
       const material = await pages[label].evaluate(() => document.documentElement.dataset.material);
       if (!material || ((forcedColors === "active" || reducedTransparency) && material !== "solid")) return false;
-      const native = state.backdropResult === 0 ? state.backdrop === 2 : state.legacyMicaResult === 0 && state.legacyMica === 1;
+      const native = state.backdropResult === 0 && state.backdrop === 2;
       if ((material === "native") !== native) return false;
     }
     return true;
@@ -259,7 +259,10 @@ async function verifyAppearance(pages, scheme, forcedColors = "none", reducedTra
     if (view.material === "native") {
       assert.equal(view.root.alpha, 0);
       assert.equal(view.body.alpha, 0);
-      for (const chrome of view.chrome) assert.equal(chrome.alpha, 0, `${kind} ${chrome.selector} must expose native material`);
+      for (const chrome of view.chrome) {
+        const guarded = ["main", "settings"].includes(kind) && chrome.selector === ".app-shell";
+        assert.equal(chrome.alpha, guarded ? 0.72 : 0, `${kind} ${chrome.selector} must expose native material`);
+      }
     } else {
       assert.equal(view.body.alpha, 1, `${kind} fallback must cover the native backdrop`);
     }
@@ -644,6 +647,8 @@ try {
   }
   assert.deepEqual(errors, []);
   await assert.rejects(invoke(main, "take_task_clipboard"), /new download form/);
+  assert.equal(await invoke(main, "task_clipboard_hint"), null, "hidden windows cannot inspect clipboard contents");
+  await assert.rejects(invoke(taskForms["new-task"], "task_clipboard_hint"), /main window/);
   assert.deepEqual(await invoke(taskForms["new-task"], "take_task_clipboard"), [], "hidden tests never read the real clipboard");
   await invoke(main, "open_task_preview", { id: completed.id });
   const preview = await waitUntil(() => context.pages().find(page => page.url().includes("window=task-preview")));

@@ -58,9 +58,10 @@ if (process.argv.includes("--serve")) {
       const errors = [];
       page.on("pageerror", error => errors.push(error.message));
       await page.goto(origin);
-      await page.waitForFunction(() => document.getElementById("active-count").textContent === "1");
+      await page.waitForFunction(() => currentSummary.downloading === 1);
       assert.equal(await page.locator("[title]").count(), 0, "no native title bubbles remain");
-      assert.equal(await page.locator("#workspace-traffic svg.icon").count(), 3);
+      assert.equal(await page.locator("#workspace-traffic svg.icon").count(), 1);
+      assert.equal(await page.locator("[data-suggestion]:visible").count(), 2);
       assert.equal(await page.locator("#workspace-traffic svg.speed-chart:visible").count(), 1);
       assert.equal((await page.locator("#workspace-traffic").innerText()).includes("\u4e0b\u8f7d\u4e2d"), false);
       assert.equal(await page.locator("#workspace-speed").innerText(), "4.2 MiB/s");
@@ -112,11 +113,11 @@ if (process.argv.includes("--serve")) {
       await error.evaluate(node => node.closest("tr").remove());
       await tip.waitFor({ state: "hidden" });
       await page.locator(".sidebar-toggle").click();
-      await page.locator("#workspace-notice-action").hover();
+      await page.locator("#workspace-traffic-action").hover();
       await tip.waitFor({ state: "visible" });
       assert.equal(await page.locator("#workspace-notice-action > .icon").isVisible(), false);
       assert.equal(await page.locator("#workspace-speed").isVisible(), true);
-      assert.equal(await page.locator(".traffic-count").first().isVisible(), false);
+      assert.equal(await page.locator('[data-suggestion="failed"]').isVisible(), true);
       assert.equal(await tip.getAttribute("data-kind"), "card");
       await page.setViewportSize({ width: 390, height: 700 });
       await page.mouse.move(300, 100);
@@ -125,7 +126,7 @@ if (process.argv.includes("--serve")) {
       const box = await tip.boundingBox();
       assert.ok(box.x >= 8 && box.y >= 8 && box.x + box.width <= 382 && box.y + box.height <= 692);
       await page.goto(`${origin}/?scenario=idle`);
-      await page.waitForFunction(() => document.getElementById("error-count").textContent === "1");
+      await page.waitForFunction(() => currentSummary.error === 1);
       assert.equal(await page.locator("#workspace-notice").isVisible(), false, "errors alone do not show download traffic");
       assert.equal(await settings.isVisible(), true);
       await page.goto(`${origin}/?scenario=update`);
@@ -140,21 +141,19 @@ if (process.argv.includes("--serve")) {
         for (const mode of ["expanded", "collapsed", "narrow"]) {
           if (mode === "collapsed") await page.locator(".sidebar-toggle").click();
           if (mode === "narrow") await page.setViewportSize({ width: 390, height: 700 });
-          assert.equal(await page.locator("#workspace-notice").isVisible(), scenario !== "idle", `${scenario}/${mode}: visibility`);
+          assert.equal(await page.locator("#workspace-notice").isVisible(), scenario in updateScenarios, `${scenario}/${mode}: visibility`);
+          assert.equal(await page.locator("[data-suggestion]:visible").count(), 2);
           if (["active", "stalled", "fast"].includes(scenario)) {
             const geometry = await page.locator("#workspace-traffic").evaluate(node => {
-              const speed = node.querySelector("#workspace-speed"), count = node.querySelector(".traffic-count");
+              const speed = node.querySelector("#workspace-speed");
               return { overflow: node.scrollWidth > node.clientWidth, clipped: speed.scrollWidth > speed.clientWidth,
-                speedFirst: speed.getBoundingClientRect().right <= count.getBoundingClientRect().left,
-                countVisible: count.checkVisibility(), chartVisible: node.querySelector("#workspace-chart").checkVisibility(),
+                chartVisible: node.querySelector("#workspace-chart").checkVisibility(),
                 icons: [...node.querySelectorAll("svg.icon")].filter(icon => icon.checkVisibility()).length };
             });
             assert.equal(geometry.overflow, false, `${scenario}/${mode}: traffic overflow`);
             assert.equal(geometry.clipped, false, `${scenario}/${mode}: speed must fit`);
-            assert.equal(geometry.countVisible, mode === "expanded");
             assert.equal(geometry.chartVisible, mode === "expanded", `${scenario}/${mode}: speed chart visibility`);
-            assert.equal(geometry.icons, mode === "expanded" ? 3 : 0);
-            if (mode === "expanded") assert.equal(geometry.speedFirst, true);
+            assert.equal(geometry.icons, mode === "expanded" ? 1 : 0);
           } else if (scenario !== "idle") {
             assert.equal(await page.locator("#workspace-traffic").isVisible(), false);
             const primary = page.locator("#workspace-notice-action");

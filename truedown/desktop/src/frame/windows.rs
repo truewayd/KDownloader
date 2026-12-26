@@ -322,12 +322,13 @@ unsafe fn webview(hwnd: HWND) -> HWND {
     FindWindowExW(hwnd, null_mut(), class.as_ptr(), std::ptr::null())
 }
 
-unsafe fn paint_caption(hwnd: HWND, dc: HDC) {
+unsafe fn paint_backing(hwnd: HWND, dc: HDC, full_backdrop: bool) {
     let mut rect = RECT::default();
     if GetClientRect(hwnd, &mut rect) != 0 {
-        rect.bottom = pixels(hwnd, CAPTION_HEIGHT).min(rect.bottom);
-        // A clipped WebView alone does not initialize its parent's surface.
-        // DWM requires zero-alpha pixels underneath the extended native frame.
+        if !full_backdrop {
+            rect.bottom = pixels(hwnd, CAPTION_HEIGHT).min(rect.bottom);
+        }
+        // Clear only the parent backing. The WebView owns the working surfaces.
         FillRect(dc, &rect, GetStockObject(BLACK_BRUSH));
     }
 }
@@ -409,13 +410,21 @@ unsafe extern "system" fn procedure(
         }
     }
     if message == WM_ERASEBKGND || message == WM_PRINTCLIENT {
-        paint_caption(hwnd, wp as HDC);
+        paint_backing(
+            hwnd,
+            wp as HDC,
+            crate::appearance::main_backdrop(hwnd) == Some(true),
+        );
         return 1;
     }
     if message == WM_PAINT {
         let mut paint = PAINTSTRUCT::default();
         let dc = BeginPaint(hwnd, &mut paint);
-        paint_caption(hwnd, dc);
+        paint_backing(
+            hwnd,
+            dc,
+            crate::appearance::main_backdrop(hwnd) == Some(true),
+        );
         EndPaint(hwnd, &paint);
         return DefSubclassProc(hwnd, message, wp, lp);
     }
@@ -847,7 +856,7 @@ mod tests {
     }
 
     #[test]
-    fn caption_paint_initializes_alpha_without_erasing_the_body() {
+    fn backing_paint_covers_only_the_caption_unless_mica_is_verified() {
         unsafe {
             // Keep the whole check on one thread/process: GDI DC handles cannot
             // be passed to another process via an arbitrary window message.
@@ -907,6 +916,12 @@ mod tests {
                     "Caption painting must not clear the working surface"
                 );
             }
+            paint_backing(hwnd, dc, true);
+            GdiFlush();
+            assert!(
+                pixels.iter().all(|pixel| *pixel == 0),
+                "Mica needs a transparent parent below the caption too"
+            );
             RemoveWindowSubclass(hwnd, Some(procedure), SUBCLASS);
             SelectObject(dc, previous);
             DeleteObject(bitmap);

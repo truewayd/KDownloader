@@ -367,8 +367,8 @@ try {
     }
     await page.evaluate(() => { writeClipboard = async text => { window.copiedLinks = text; }; });
     assert.equal(await page.locator('[data-task-category="video"] .nav-count').textContent(), "2400");
-    assert.equal(await page.locator("#active-count").textContent(), "1");
-    assert.equal(await page.locator("#error-count").textContent(), "1");
+    assert.match(await page.locator("#workspace-traffic-action").getAttribute("aria-label"), /1 个任务正在下载/);
+    assert.equal(await page.locator("#error-count").textContent(), "1 个任务出错");
     assert.equal(await page.locator("#retry-all-btn").isVisible(), width === 1200);
     assert.equal(await page.locator("#clear-done-btn").isVisible(), width === 1200);
     for (const selector of ["#task-search", "#task-filter", "#pause-queue-btn", "#resume-queue-btn", "#open-downloads-btn"]) {
@@ -497,8 +497,8 @@ try {
     await page.waitForFunction(() => currentTotal === 1);
     assert.equal(await page.locator("#tasks-wrap").evaluate(node => node.scrollTop), 0);
     assert.equal(await page.locator('[data-task-category="video"] .nav-count').textContent(), "2400", "filter must not change group totals");
-    assert.equal(await page.locator("#active-count").textContent(), "1", "filter must not change global activity");
-    await page.locator("#workspace-notice-action").click();
+    assert.match(await page.locator("#workspace-traffic-action").getAttribute("aria-label"), /1 个任务正在下载/, "filter must not change global activity");
+    await page.locator("#workspace-traffic-action").click();
     await page.waitForFunction(() => currentTotal === 2400 && currentSearch === "");
     assert.equal(await page.locator("#task-search").inputValue(), "");
     const preferenceWindow = await context.newPage();

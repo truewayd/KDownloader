@@ -257,7 +257,7 @@ try {
   assert.equal(await page.locator(".archive-tree").getAttribute("aria-label"), "Archive entry");
   assert.equal(await page.locator(".archive-entry-name").textContent(), "目录");
   assert.equal(await page.locator(".archive-entry-size").textContent(), "Directory");
-  assert.match(await page.locator("#preview-info").textContent(), /下载\.zip.*1 files · 1 directories/);
+  assert.match(await page.locator("#preview-info").textContent(), /下载\.zip.*1 file · 1 directory$/);
   await page.evaluate(() => window.TrueDownI18n.setLanguage("zh-CN"));
   assert.match(await page.locator("#preview-info").textContent(), /1 个文件 · 1 个目录/);
   const cdp = await page.context().newCDPSession(page);

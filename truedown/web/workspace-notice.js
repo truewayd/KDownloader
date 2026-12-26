@@ -1,4 +1,4 @@
-// One compact status surface; update work stays owned by the core.
+// Contextual sidebar suggestions. Update work stays owned by the core.
 let workspaceNoticeTarget = "about";
 let workspaceNoticeCommand = null;
 let workspaceUpdateReadFailed = false;
@@ -7,6 +7,194 @@ let workspaceLimitRead = null;
 let workspaceLimitDisplay = "";
 let workspaceNoticeDisplay = "";
 let workspaceAnnouncedTitle = "";
+const suggestionLifetime = 120000;
+const ignoredSuggestions = new Map();
+let workspaceClipboard = null, clipboardRevision = 0, clipboardExpiry = 0;
+let workspaceCompletion = null, completionTimer = 0, lastDone, lastQueueEpoch;
+let workspaceUpdateRound = "", suggestionDisplay = "", visibleSuggestions = "";
+
+// Only fresh queue snapshots can start a completion round. History at startup is silent.
+function observeWorkspaceCompletions(done, epoch) {
+  if (epoch !== lastQueueEpoch || done < lastDone) {
+    workspaceCompletion = null;
+    clearTimeout(completionTimer);
+  } else if (done > lastDone) {
+    const continuing = workspaceCompletion?.expires > Date.now() && ignoredSuggestions.get("completed") !== workspaceCompletion;
+    const count = (continuing ? workspaceCompletion.count : 0) + done - lastDone;
+    workspaceCompletion = { count, expires: Date.now() + suggestionLifetime };
+    clearTimeout(completionTimer);
+    completionTimer = setTimeout(() => {
+      workspaceCompletion = null;
+      renderWorkspaceSuggestions();
+    }, suggestionLifetime);
+  }
+  lastDone = done;
+  lastQueueEpoch = epoch;
+}
+
+function showClipboardHint(hint) {
+  if (hint?.count > 0 && hint.revision !== clipboardRevision) {
+    clipboardRevision = hint.revision;
+    clipboardExpiry = Date.now() + suggestionLifetime;
+  }
+  workspaceClipboard = hint?.count > 0 && clipboardExpiry > Date.now() ? hint : null;
+  renderWorkspaceSuggestions();
+}
+
+function watchWorkspaceClipboard() {
+  if (nativeWindowRole !== "main") return;
+  let timer, disposed = false, version = 0;
+  const available = () => !disposed && !document.hidden && document.hasFocus();
+  const check = async () => {
+    clearTimeout(timer);
+    const request = ++version;
+    if (!available()) return;
+    const hint = await invokeNative("task_clipboard_hint").catch(() => null);
+    if (request !== version || !available()) return;
+    showClipboardHint(hint);
+    // Windows checks a sequence number. Other desktops inspect only on activation.
+    if (window.__TRUEDOWN_PLATFORM__ === "windows") timer = setTimeout(check, 1500);
+    else if (workspaceClipboard) timer = setTimeout(() => showClipboardHint(null), clipboardExpiry - Date.now());
+  };
+  const events = [[window, "focus"], [window, "blur"], [document, "visibilitychange"]];
+  for (const [target, name] of events) target.addEventListener(name, check);
+  window.addEventListener("pagehide", () => {
+    disposed = true;
+    clearTimeout(timer);
+    for (const [target, name] of events) target.removeEventListener(name, check);
+  }, { once: true });
+  check();
+}
+
+function renderWorkspaceSuggestions() {
+  const group = document.getElementById("workspace-suggestions");
+  if (!group) return;
+  const { downloading, error, paused, queued, downloadSpeed } = currentSummary;
+  const clipboard = clipboardExpiry > Date.now() ? workspaceClipboard : null;
+  const completed = workspaceCompletion?.expires > Date.now() ? workspaceCompletion : null;
+  const rounds = {
+    update: workspaceUpdateRound,
+    clipboard: clipboard?.revision,
+    failed: error > 0,
+    completed,
+    traffic: downloading > 0,
+    paused: paused > 0 && !downloading && !queued,
+  };
+  const speed = `${taskDownloadedBytes(downloadSpeed)}/s`;
+  const signature = [speed, downloading, error, paused, queued, clipboard?.count, completed?.count].join(":");
+  if (suggestionDisplay !== signature) {
+    suggestionDisplay = signature;
+    document.getElementById("workspace-speed").textContent = speed;
+    const traffic = document.getElementById("workspace-traffic-action");
+    traffic.dataset.tooltip = `下载速度 ${speed} · ${downloading} 个任务正在下载 · ${error} 个任务出错 · 查看全部任务`;
+    traffic.setAttribute("aria-label", traffic.dataset.tooltip);
+    for (const [id, detail, label] of [
+      ["clipboard-count", `检测到 ${clipboard?.count || 0} 个链接`, "从剪贴板新建"],
+      ["error-count", `${error} 个任务出错`, "查看失败任务"],
+      ["completed-count", `刚完成 ${completed?.count || 0} 项`, "查看已完成任务"],
+      ["paused-count", `${paused} 个任务已暂停`, "恢复全部下载"],
+    ]) {
+      const node = document.getElementById(id);
+      if (node.detail === detail) continue;
+      node.detail = detail;
+      node.textContent = detail;
+      const button = node.closest("button");
+      button.dataset.tooltip = `${label} · ${detail}`;
+      button.setAttribute("aria-label", button.dataset.tooltip);
+    }
+  }
+  // DOM order is priority order and keyboard order. Displacement never dismisses a round.
+  const focus = document.activeElement;
+  const visible = [];
+  for (const item of group.children) {
+    const key = item.dataset.suggestion, round = rounds[key];
+    if (key !== "clipboard" && !round) ignoredSuggestions.delete(key);
+    const show = Boolean(round) && ignoredSuggestions.get(key) !== round && visible.length < 2;
+    item.round = round;
+    if (item.hidden !== !show) item.hidden = !show;
+    if (show) visible.push(item);
+  }
+  const empty = visible.length === 0;
+  if (group.hidden !== empty) group.hidden = empty;
+  const titles = { update: workspaceAnnouncedTitle, clipboard: "从剪贴板新建", failed: "查看失败任务",
+    completed: "查看已完成任务", traffic: "下载概览", paused: "恢复全部下载" };
+  const names = visible.map(item => titles[item.dataset.suggestion]).join(" · ");
+  if (names !== visibleSuggestions) {
+    visibleSuggestions = names;
+    document.getElementById("workspace-notice-announcement").textContent = names;
+  }
+  if (group.contains(focus) && !focus.checkVisibility()) {
+    const next = visible.flatMap(item => [...item.querySelectorAll("button")]).find(button => !button.disabled && button.checkVisibility());
+    (next || document.getElementById("settings-btn")).focus({ preventScroll: true });
+  }
+}
+
+function dismissSuggestion(item) {
+  if (!item || item.hidden) return;
+  ignoredSuggestions.set(item.dataset.suggestion, item.round);
+  renderWorkspaceSuggestions();
+}
+
+function initWorkspaceSuggestions() {
+  const group = document.getElementById("workspace-suggestions");
+  if (!group || !["main", "browser"].includes(nativeWindowRole)) return;
+  for (const item of group.children) {
+    const dismiss = document.createElement("button");
+    dismiss.type = "button";
+    dismiss.className = "suggestion-dismiss";
+    dismiss.dataset.tooltip = "本轮忽略";
+    dismiss.setAttribute("aria-label", "本轮忽略");
+    dismiss.innerHTML = iconMarkup("close");
+    dismiss.addEventListener("click", () => dismissSuggestion(item));
+    item.append(dismiss);
+  }
+  group.addEventListener("keydown", event => {
+    if (event.key !== "Delete") return;
+    event.preventDefault();
+    if (!event.repeat) dismissSuggestion(event.target.closest("[data-suggestion]"));
+  });
+  group.addEventListener("click", async event => {
+    const button = event.target.closest(".sidebar-action");
+    const item = button?.closest("[data-suggestion]");
+    if (!item || item.hidden || button.id) return;
+    switch (item.dataset.suggestion) {
+      case "clipboard": {
+        const revision = item.round;
+        const hint = await invokeNative("task_clipboard_hint").catch(() => null);
+        if (hint?.revision !== revision || !hint.count || Date.now() >= clipboardExpiry) {
+          showClipboardHint(hint);
+          return;
+        }
+        if (item.hidden || item.round !== revision) return;
+        dismissSuggestion(item);
+        await openModal();
+        break;
+      }
+      case "failed":
+      case "completed":
+        dismissSuggestion(item);
+        showWorkspaceTasks(item.dataset.suggestion === "failed" ? "error" : "done");
+        break;
+      case "paused":
+        if (!els.resumeQueueBtn.disabled) els.resumeQueueBtn.click();
+        break;
+    }
+  });
+  watchWorkspaceClipboard();
+  window.addEventListener("pagehide", () => clearTimeout(completionTimer), { once: true });
+}
+
+function showWorkspaceTasks(filter) {
+  window.clearTimeout(searchTimer);
+  currentCategory = "";
+  currentModule = "";
+  currentSearch = "";
+  els.taskSearch.value = "";
+  document.getElementById("task-search-clear").hidden = true;
+  els.taskFilter.value = filter;
+  els.taskFilter.dispatchEvent(new Event("change", { bubbles: true }));
+  if (currentPage !== "tasks") location.hash = "tasks";
+}
 
 // Read separately from editable settings so sidebar refreshes cannot replace drafts.
 function refreshWorkspaceLimit() {
@@ -123,27 +311,17 @@ function renderWorkspaceNotice() {
       workspaceNoticeCommand = { kind: "truedown", label: "安装 TrueDown 更新", icon: "download" };
     }
   }
-  const traffic = !title;
-  const speed = `${taskDownloadedBytes(currentSummary.downloadSpeed)}/s`;
-  if (traffic) {
-    workspaceNoticeTarget = "tasks";
-    icon = "download";
-    title = "下载概览";
-    detail = "";
-    tooltip = `下载速度 ${speed} · ${currentSummary.downloading} 个任务正在下载 · ${currentSummary.error} 个任务出错 · 查看全部任务`;
-  }
-  const hidden = traffic && currentSummary.downloading <= 0;
+  if (!title) workspaceNoticeTarget = "tasks";
+  workspaceAnnouncedTitle = title;
+  workspaceUpdateRound = !title ? "" : state?.busy || (moduleUpdateState?.running ? "module-" + moduleUpdateState.id :
+    [title, state?.trueDown?.availableVersion, state?.trueDown?.pendingBuild].join(":"));
+  renderWorkspaceSuggestions();
   const pending = Boolean(workspaceNoticeCommand && (updateOperationsPending.has(workspaceNoticeCommand.kind) || restartingForUpdate || restartConfirmationPending));
-  const card = traffic || progress !== null || Boolean(state?.error);
-  const display = JSON.stringify([title, detail, tooltip, icon, progress, running, traffic, hidden,
+  const card = progress !== null || Boolean(state?.error);
+  const display = JSON.stringify([title, detail, tooltip, icon, progress, running,
     workspaceNoticeCommand, pending, Boolean(state?.busy), restartingForUpdate, card]);
   if (display === workspaceNoticeDisplay) return;
   workspaceNoticeDisplay = display;
-  host.hidden = hidden;
-  host.dataset.traffic = String(traffic);
-  document.getElementById("workspace-traffic").hidden = !traffic || host.hidden;
-  host.querySelector(".notice-copy").hidden = traffic;
-  if (traffic) document.getElementById("workspace-speed").textContent = speed;
   const button = document.getElementById("workspace-notice-action");
   const command = document.getElementById("workspace-notice-command");
   host.dataset.actionable = String(Boolean(workspaceNoticeCommand));
@@ -161,7 +339,7 @@ function renderWorkspaceNotice() {
   button.dataset.tooltip = tooltip || title;
   button.dataset.tooltipKind = card ? "card" : "label";
   KDComponents.setBusyState(button, restartingForUpdate);
-  button.setAttribute("aria-label", restartingForUpdate ? "\u6b63\u5728\u91cd\u542f\u66f4\u65b0" : (traffic ? tooltip : title + (tooltip ? "\uff0c" + tooltip : "")));
+  button.setAttribute("aria-label", restartingForUpdate ? "\u6b63\u5728\u91cd\u542f\u66f4\u65b0" : title + (tooltip ? "\uff0c" + tooltip : ""));
   const statusIcon = button.querySelector(".icon");
   statusIcon.toggleAttribute("hidden", progress !== null);
   statusIcon.querySelector("use").setAttribute("href", "/icons.svg#icon-" + icon);
@@ -172,15 +350,11 @@ function renderWorkspaceNotice() {
   if (progress === null || progress < 0) ring.removeAttribute("aria-valuenow");
   else ring.setAttribute("aria-valuenow", String(Math.floor(progress)));
   ring.querySelector(".notice-progress-value").setAttribute("stroke-dasharray", (progress === null || progress < 0 ? 25 : progress) + " 100");
-  // Announce phase changes without reading each progress tick aloud.
-  const announcement = document.getElementById("workspace-notice-announcement");
-  if (workspaceAnnouncedTitle !== title) {
-    announcement.textContent = title;
-    workspaceAnnouncedTitle = title;
-  }
 }
 
 document.addEventListener("DOMContentLoaded", () => {
+  initWorkspaceSuggestions();
+  document.getElementById("workspace-traffic-action")?.addEventListener("click", () => showWorkspaceTasks("all"));
   document.getElementById("workspace-notice-command")?.addEventListener("click", async () => {
     const command = workspaceNoticeCommand;
     if (!command) return;
@@ -201,15 +375,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   document.getElementById("workspace-notice-action")?.addEventListener("click", () => {
     if (workspaceNoticeTarget === "tasks") {
-      currentCategory = "";
-      currentModule = "";
-      currentFilter = "all";
-      currentSearch = "";
-      els.taskSearch.value = "";
-      document.getElementById("task-filter").value = "all";
-      resetTaskViewport();
-      if (currentPage !== "tasks") location.hash = "tasks";
-      else { updateTaskNavigation(); refreshAndSchedule(true); }
+      showWorkspaceTasks("all");
       return;
     }
     if (workspaceNoticeTarget === "restart") { restartForTrueDownUpdate(); return; }

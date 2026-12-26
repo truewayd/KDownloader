@@ -291,6 +291,7 @@ function createTaskPageHarness(fetchPage) {
     URLSearchParams,
     renderTasks: (tasks) => rendered.push(tasks),
     workspaceChart: { sample() {}, clear() {} },
+    observeWorkspaceCompletions() {},
     workspaceDownloadLimitBps: 0,
     restoreTaskReturnFocus() {},
     updateMetrics() {},

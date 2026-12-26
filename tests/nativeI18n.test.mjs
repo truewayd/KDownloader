@@ -21,6 +21,10 @@ test('all static HTML UI text has an English message',()=>{
  for(const name of readdirSync(web).filter(n=>n.endsWith('.html'))) {
   const source=readFileSync(new URL(name,web),'utf8');
   assert.match(source,/i18n-en.js/);assert.match(source,/i18n.js/);
+  for (const [, attribute, value] of source.matchAll(/\b(aria-label|placeholder|title|data-tooltip)="([^"]+)"/g)) {
+    if (!/[\u4e00-\u9fff]/.test(value)) continue;
+    assert.doesNotMatch(context.TrueDownI18n.t(value, true), /[\u4e00-\u9fff]/, `${name} ${attribute}: ${value}`);
+  }
   for(const match of source.matchAll(/>([^<>]*[\u4e00-\u9fff][^<>]*)</g)) {
    const value=match[1].trim();if(value==='简体中文')continue;
    assert.ok(context.TrueDownEnglish[value],`${name}: ${value}`);
@@ -29,6 +33,44 @@ test('all static HTML UI text has an English message',()=>{
 });
 test('missing messages and user-supplied values remain literal',()=>{
  const {api}=runtime();for(const text of ['https://example.test/下载中','客户文件.png','<script>alert(1)</script>']) assert.equal(api.t(text),text);
+});
+test('every English count form agrees across direct formatting and localized UI text', () => {
+  const {api, context} = runtime('en');
+  for (const [key, message] of Object.entries(context.TrueDownEnglish)) {
+    assert.doesNotMatch(message, /\w\(s\)/, key);
+    if (!/\{\d+:/.test(message)) continue;
+    for (const count of [0, 1, 2, 11, 101, 10000]) {
+      const source = key.replace(/\{\d+\}/g, String(count));
+      const result = api.format(key, count, count, count, count);
+      assert.doesNotMatch(result, /[{}\u4e00-\u9fff]/, key);
+      assert.equal(api.t(source, true), result, source);
+      for (const [, one, other] of message.matchAll(/\{\d+:([^|]+)\|([^}]+)\}/g)) {
+        assert.ok(result.includes(count + ' ' + (count === 1 ? one : other)), result);
+      }
+    }
+  }
+});
+test('separate quantities, fractional ETA, nested fragments and literal archive names', () => {
+  const {api} = runtime('en');
+  const archive = '{0} · {1} MiB · {2} 个文件 · {3} 个目录';
+  const name = '下载 1 个任务 {2}.zip';
+  assert.equal(api.format(archive, name, '1.50', 1, 0), name + ' · 1.50 MiB · 1 file · 0 directories');
+  assert.equal(api.format(archive, name, 2, 10, 1), name + ' · 2 MiB · 10 files · 1 directory');
+  assert.equal(api.t('已创建 1 个任务'), 'Created 1 task');
+  assert.equal(api.t('检测到 0 个链接'), '0 links detected');
+  assert.equal(api.t('找到 1 项设置'), 'Found 1 setting');
+  assert.equal(api.t('1.5 小时'), '1.5 h');
+  assert.equal(api.t('正在录制 · 1 秒', true), 'Recording · 1 second');
+  assert.equal(api.t('目录解析完成：加入 1 个文件，过滤 2 个，复用 1 个续传任务', true),
+    'Folder resolved: added 1 file, filtered 2, reused 1 resumable task');
+  assert.equal(api.t('加密归档 · 已显示 1 个条目', true), 'Encrypted archive · Showing 1 entry');
+  assert.equal(api.t('relay 已运行；已配置 1 个任务、改写 0 个 HTTP(S) tracker、转发 3 次请求', true),
+    'Relay running · 1 task configured · 0 HTTP(S) trackers rewritten · 3 requests forwarded');
+  assert.equal(api.t('将删除 MEGA 的独立更新包，并立即切换回内置基线。已有下载记录不会被删除。', true),
+    'Remove the MEGA update and switch to the bundled version now? Your download history will be kept.');
+  api.setLanguage('zh-CN');
+  assert.equal(api.format(archive, name, 2, 1, 0), name + ' · 2 MiB · 1 个文件 · 0 个目录');
+  assert.equal(api.format('{0} 项', 1), '1 项');
 });
 test('composed status sentences do not get swallowed by template placeholders',()=>{
  const {api}=runtime('en');

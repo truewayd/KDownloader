@@ -152,7 +152,6 @@ document.addEventListener("DOMContentLoaded", async () => {
 
 function cacheElements() {
   [
-    "active-count",
 	"auto-update-truedown",
     "batch-pause-btn",
     "batch-copy-btn",
@@ -202,7 +201,6 @@ function cacheElements() {
     "dialog-message",
     "dialog-overlay",
     "dialog-title",
-    "error-count",
     "m-conns",
     "m-extra",
     "m-folder",
@@ -1161,6 +1159,7 @@ function applyTaskPage(page, url) {
   }
   currentTotal = safeCount(page.total);
   currentSummary = normalizeSummary(overview.summary);
+  observeWorkspaceCompletions(currentSummary.done, overview.epoch);
   if (currentOffset >= currentTotal && currentOffset > 0) {
     currentOffset = Math.max(0, currentTotal - PAGE_SIZE);
     return false;
@@ -1426,8 +1425,6 @@ function taskSelectionScope() { return JSON.stringify([currentFilter, currentSea
 
 function updateMetrics(summary) {
   els.taskCount.textContent = summary.total;
-  els.activeCount.textContent = summary.downloading;
-  els.errorCount.textContent = summary.error;
   els.retryAllBtn.disabled = summary.error === 0 || els.retryAllBtn.getAttribute("aria-busy") === "true";
   els.clearDoneBtn.disabled = summary.done === 0;
   els.pauseQueueBtn.disabled = summary.queued + summary.downloading === 0 || els.pauseQueueBtn.getAttribute("aria-busy") === "true";

@@ -23,15 +23,31 @@
     '最多创建 32 个分组。': '最多可添加 32 个分组。',
     '分组已保存，已有任务会自动重新归类。': '分组已保存，现有任务会按新规则重新分类。',
   };
+  // {0:entry|entries} binds both forms to one count, even in multi-count messages.
+  const plurals = new Intl.PluralRules('en');
+  function interpolate(output, values, render = String) {
+    return output.replace(/\{(\d+)(?::([^{}|]+)\|([^{}|]+))?\}/g, (_, index, one, other) => {
+      const value = values[index];
+      if (one) return value + ' ' + (plurals.select(Number(value)) === 'one' ? one : other);
+      return render(value);
+    });
+  }
   const templates = Object.entries(messages).filter(([key]) => /\{\d+\}/.test(key))
     .sort(([a], [b]) => b.replace(/\{\d+\}/g, '').length - a.replace(/\{\d+\}/g, '').length)
     .map(([key, output]) => {
       const indices = [];
-      const pattern = key.split(/(\{\d+\})/).map(part => {
-        if (/^\{\d+\}$/.test(part)) { indices.push(part.slice(1, -1)); return '(.*?)'; }
+      const pattern = key.split(/(\{\d+\})/).map((part, position, parts) => {
+        if (/^\{\d+\}$/.test(part)) {
+          const index = part.slice(1, -1);
+          indices.push(index);
+          // Bound count captures so a classifier cannot swallow the preceding sentence.
+          return output.includes('{' + index + ':') || /^ (个|项|次|块|秒|分钟|小时)/.test(parts[position + 1])
+            ? '(\\d+(?:\\.\\d+)?)' : '(.*?)';
+        }
         return part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       }).join('');
-      return { pattern: new RegExp(`^${pattern}$`), fragmentPattern: new RegExp(pattern, 'g'), indices, output };
+      return { pattern: new RegExp(`^${pattern}$`), fragmentPattern: new RegExp(pattern, 'g'), indices, output,
+        multipleSentences: /。.+/.test(key) };
     });
   const fragments = Object.entries(messages)
     .filter(([key]) => key.trim().length >= 2 && /[\u4e00-\u9fff]/.test(key) && !/\{\d+\}/.test(key))
@@ -41,22 +57,24 @@
     if (value.length > 4096 || !/[\u4e00-\u9fff]/.test(value)) return value;
     // Match composed status sentences separately: a version placeholder must
     // not consume every following sentence up to the final full stop.
-    if (allowFragments) {
+    if (allowFragments && value.includes('。')) {
       const sentences = (value.match(/[^。]*。|[^。]+$/g) || []).map(part => part.trim()).filter(Boolean);
-      if (sentences.length > 1) return sentences.map(part => english(part, true).trim()).join(' ');
+      if (sentences.length > 1 && !templates.some(t => t.multipleSentences && t.pattern.test(value))) {
+        return sentences.map(part => english(part, true).trim()).join(' ');
+      }
     }
     for (const template of templates) {
       const match = template.pattern.exec(value);
       if (!match) continue;
       const values = Object.fromEntries(template.indices.map((index, offset) => [index, match[offset + 1]]));
-      return template.output.replace(/\{(\d+)\}/g, (_, index) => english(values[index], true));
+      return interpolate(template.output, values, value => english(value, true));
     }
     if (allowFragments) {
       let output = value;
       for (const template of templates) {
         output = output.replace(template.fragmentPattern, (...args) => {
           const values = Object.fromEntries(template.indices.map((index, offset) => [index, args[offset + 1]]));
-          return template.output.replace(/\{(\d+)\}/g, (_, index) => english(values[index], true));
+          return interpolate(template.output, values, value => english(value, true));
         });
       }
       for (const [source, translated] of fragments) {
@@ -91,7 +109,7 @@
   }
   // Translate the template before inserting literal filenames or diagnostics.
   function format(template, ...values) {
-    return translate(template).replace(/\{(\d+)\}/g, (_, index) => values[index]);
+    return interpolate(translate(template), values);
   }
   function update(node, field, read, write) {
     const current = read();

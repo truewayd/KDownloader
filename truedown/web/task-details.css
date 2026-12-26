@@ -14,7 +14,11 @@ td-file-name { display: block; overflow: hidden; white-space: nowrap; font-varia
 .task-name-button:hover { color: var(--kd-accent); text-decoration: underline; }
 .task-name-button:focus-visible { outline: 2px solid var(--kd-focus); outline-offset: 2px; border-radius: 4px; }
 .task-progress, #task-detail-progress { display: block; width: 100%; height: 4px; margin-top: 6px; border: 0; border-radius: 3px; accent-color: var(--kd-accent); background: var(--kd-border); }
-progress::-webkit-progress-bar { background: var(--kd-border); border-radius: 3px; }
+@media (forced-colors: none) {
+  /* Determinate fills follow the current snapshot without a native sweep. */
+  :is(.task-progress, #task-detail-progress)[value] { appearance: none; }
+  :is(.task-progress, #task-detail-progress)[value]::-webkit-progress-bar { background: transparent; border-radius: 3px; }
+}
 progress::-webkit-progress-value { background: var(--kd-accent); border-radius: 3px; }
 progress::-moz-progress-bar { background: var(--kd-accent); border-radius: 3px; }
 tr[data-status="paused"] .task-progress { accent-color: var(--kd-warning); }
@@ -40,7 +44,7 @@ tr[data-status="paused"] progress::-moz-progress-bar { background: var(--kd-warn
 .task-detail-scroll { flex: 1; overflow: auto; min-height: 0; padding: 20px 24px; scrollbar-gutter: stable; }
 .task-detail-progress-row { display: flex; align-items: center; gap: 12px; margin: 20px 0; }
 #task-detail-progress { flex: 1; min-width: 0; height: 8px; margin: 0; }
-#task-detail-percent { font-size: 12px; font-variant-numeric: tabular-nums; }
+#task-detail-percent { min-width: 7ch; text-align: end; font-size: 12px; font-variant-numeric: tabular-nums; }
 .task-info-grid { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px 16px; margin: 0; font-size: 13px; line-height: 1.5; }
 .task-info-grid dt { color: var(--kd-muted); }
 .task-info-grid dd { margin: 0; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }

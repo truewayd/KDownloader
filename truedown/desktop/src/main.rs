@@ -279,6 +279,7 @@ fn main() {
                 commands::core_request,
                 commands::desktop_state,
                 commands::copy_api_token,
+                task_clipboard::task_clipboard_hint,
                 task_clipboard::take_task_clipboard,
                 commands::take_dropped_torrent,
                 commands::drop_download_links,
