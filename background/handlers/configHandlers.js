@@ -24,8 +24,10 @@ import {
 } from "../messageHelpers.js";
 import { syncDownloadRulesFromTrueDown } from "../truedown.js";
 import { writeLinkRecords } from "../linkHistory.js";
+import { historySyncStatus, connectHistorySync, disconnectHistorySync, runHistorySync } from "../historySync.js";
 
 async function restoreSettingsDefaults() {
+  await disconnectHistorySync();
   const configs = await restoreDefaultConfigs();
   await Promise.all([
     setCreatorsOverrideEnabled(false),
@@ -49,6 +51,22 @@ function withoutGistSecret(config) {
 
 export function createConfigHandlers() {
   return {
+    "historySync.status": ({ sender, sendResponse }) => {
+      requireExtensionPage(sender, "History sync");
+      return respondWith(sendResponse, historySyncStatus(), status => ({ status }));
+    },
+    "historySync.connect": ({ message, sender, sendResponse }) => {
+      requireExtensionPage(sender, "History sync");
+      return respondWith(sendResponse, connectHistorySync(message.config), status => ({ status }));
+    },
+    "historySync.disconnect": ({ sender, sendResponse }) => {
+      requireExtensionPage(sender, "History sync");
+      return respondWith(sendResponse, disconnectHistorySync(), status => ({ status }));
+    },
+    "historySync.run": ({ sender, sendResponse }) => {
+      requireExtensionPage(sender, "History sync");
+      return respondWith(sendResponse, runHistorySync(true), status => ({ status }));
+    },
     "links.getConfig": ({ sender, sendResponse }) => {
       requireExtensionPage(sender, "Link settings");
       return respondWith(sendResponse, loadLinkHandlingConfig(), config => ({ config }));

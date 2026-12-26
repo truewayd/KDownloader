@@ -423,6 +423,59 @@ function sortedRecords(records) {
       .localeCompare([right.source, right.service, right.userId, right.postId].join("\0")));
 }
 
+const cloud = { origin: "https://sync.example", token: "a".repeat(64), epoch: "main.v1" };
+const page = (changes = []) => ({ version: 2, epoch: cloud.epoch, changes, more: false });
+
+test("history sync seeds, merges missing rows and never acknowledges newer writes", async () => {
+  const db = await loadDBModule();
+  await db.markDownloaded(record());
+  await db.setHistorySync(cloud);
+  const initial = await db.nextHistoryBatch();
+  assert.deepEqual(initial.records, [record()]);
+  const other = record({ source: "coomerfans" });
+  await db.markDownloaded(record({ postId: "new" }));
+  assert.deepEqual(await db.commitHistoryBatch(initial, page([
+    { seq: 1, record: record({ status: "partial" }) }, { seq: 3, record: other },
+  ])), { added: 1, more: true });
+  assert.equal(await db.getDownloadedStatus("patreon", "creator-1", "post-1", "default"), "complete");
+  const batch = await db.nextHistoryBatch();
+  assert.equal(batch.sync.cursor, 3);
+  assert.equal(batch.records.length, 1);
+  assert.equal(batch.records[0].postId, "new");
+  await db.markMultipleDownloaded([record({ postId: "new", totalCount: 4 })]);
+  await db.commitHistoryBatch(batch, page());
+  const retry = await db.nextHistoryBatch();
+  assert.equal(retry.records[0].totalCount, 4);
+  await assert.rejects(db.commitHistoryBatch(retry, page([{ seq: 3, record: other }])), /cursor/);
+  await assert.rejects(db.commitHistoryBatch(retry, page([{ seq: 4, record: { source: "other" } }])));
+  assert.equal((await db.readHistorySync(true)).pending, 1);
+  await db.commitHistoryBatch(retry, page());
+  assert.equal((await db.readHistorySync(true)).pending, 0);
+  assert.equal((await db.getHistoryStats()).records, 3);
+  assert.ok(!(await db.exportDB()).includes(cloud.token));
+});
+
+test("imports invalidate pending sync scans and clear prevents stale resurrection", async () => {
+  const db = await loadDBModule();
+  await db.setHistorySync(cloud);
+  const stale = await db.nextHistoryBatch();
+  await db.importDB(importPayload([record()]));
+  assert.equal(await db.commitHistoryBatch(stale, page()), null);
+  const first = await db.nextHistoryBatch();
+  assert.deepEqual(first.records, [record()]);
+  await db.commitHistoryBatch(first, page([{ seq: 1, record: record({ postId: "remote" }) }]));
+  assert.equal((await db.getHistoryStats()).records, 2);
+  await db.importDB(importPayload([record({ postId: "import" })]));
+  const next = await db.nextHistoryBatch();
+  assert.equal(next.records.length, 3);
+  await db.failHistoryBatch(next.sync.id, "network");
+  assert.ok((await db.readHistorySync()).retryAt > Date.now());
+  await db.clearDB();
+  assert.equal(await db.commitHistoryBatch(next, page([{ seq: 2, record: record() }])), null);
+  assert.equal(await db.nextHistoryBatch(), null);
+  assert.equal((await db.getHistoryStats()).records, 0);
+});
+
 test("history database version 3 has no unused secondary indexes", async () => {
   const db = await loadDBModule();
   await db.getHistoryStats();

@@ -3,6 +3,9 @@ import {
   STORAGE_VERSION_KEY,
   LEGACY_LAST_ACCESS_KEY,
   CREATOR_FLAG_KEY,
+  HISTORY_SYNC_LIMIT,
+  HISTORY_SYNC_BYTES,
+  HISTORY_SYNC_WAKE,
 } from "./constants.js";
 import { hasUnpairedSurrogate } from "./util.js";
 
@@ -213,7 +216,7 @@ function estimateRecordBytes(record) {
   ) * 2;
 }
 
-function normalizeHistoryRecord(input, { strict = false } = {}) {
+export function normalizeHistoryRecord(input, { strict = false } = {}) {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     throw new Error("Invalid history record: expected object");
   }
@@ -681,6 +684,7 @@ async function finishImport(sessionId, clear) {
         committed.summary = { added: meta.receivedRecords, skipped: 0 };
         store.put(committed);
         const pointer = revisedActivePointer(active, sessionId, now);
+        resetSyncScan(transaction, pointer, clear);
         if (!generation) pointer.legacyRetiredAtMs = now;
         store.put(pointer);
         return { generation: sessionId, retired: true, summary: committed.summary };
@@ -696,7 +700,9 @@ async function finishImport(sessionId, clear) {
         current.updatedAtMs = now;
         store.put(current);
       }
-      store.put(revisedActivePointer(active, generation, now));
+      const pointer = revisedActivePointer(active, generation, now);
+      resetSyncScan(transaction, pointer, false);
+      store.put(pointer);
       return { generation, retired: false, summary };
     }
   );
@@ -704,6 +710,7 @@ async function finishImport(sessionId, clear) {
   activeGenerationCache = result.generation;
   legacyPawchiveCache = { generation: undefined, hasLegacy: true };
   await safeIncrementStorageVersion();
+  if (!clear) await wakeHistorySync();
   if (result.retired) {
     const timer = setTimeout(() => {
       cleanupHistoryStorage().catch((error) =>
@@ -942,7 +949,9 @@ export async function markDownloaded(recordOrService, userId, postId, source) {
   metaRequest.onsuccess = () => {
     const activePointer = metaRequest.result || null;
     const generation = activePointer?.generation || null;
-    metaStore.put(revisedActivePointer(activePointer, generation));
+    const pointer = revisedActivePointer(activePointer, generation);
+    queueHistoryRows(transaction, pointer, [record]);
+    metaStore.put(pointer);
     if (!generation) {
       transaction.objectStore(HISTORY_STORE).put(record);
       return;
@@ -982,6 +991,7 @@ export async function markDownloaded(recordOrService, userId, postId, source) {
   };
   await transactionToPromise(transaction);
   await safeIncrementStorageVersion();
+  if (metaRequest.result?.sync) await wakeHistorySync();
   return record;
 }
 
@@ -1012,7 +1022,9 @@ export async function markMultipleDownloaded(items = []) {
   metaRequest.onsuccess = () => {
     const activePointer = metaRequest.result || null;
     const generation = activePointer?.generation || null;
-    metaStore.put(revisedActivePointer(activePointer, generation));
+    const pointer = revisedActivePointer(activePointer, generation);
+    queueHistoryRows(transaction, pointer, records);
+    metaStore.put(pointer);
     if (!generation) {
       const store = transaction.objectStore(HISTORY_STORE);
       for (const record of records) store.put(record);
@@ -1066,7 +1078,163 @@ export async function markMultipleDownloaded(items = []) {
   };
   await transactionToPromise(transaction);
   await safeIncrementStorageVersion();
+  if (metaRequest.result?.sync) await wakeHistorySync();
   return records;
+}
+
+// The reserved metadata ID cannot be addressed by import RPCs. Its rows form
+// a local outbox, outside every live or staged history generation.
+const syncRange = () => generationRange(ACTIVE_GENERATION_ID);
+
+function queueHistoryRows(transaction, pointer, records) {
+  if (!pointer.sync) return;
+  const outbox = transaction.objectStore(IMPORT_STORE);
+  for (const row of records) {
+    outbox.put({ sessionId: ACTIVE_GENERATION_ID, ...row, ticket: pointer.revision });
+  }
+}
+
+function resetSyncScan(transaction, pointer, clear) {
+  if (!pointer.sync) return;
+  transaction.objectStore(IMPORT_STORE).delete(syncRange());
+  if (clear) delete pointer.sync;
+  else Object.assign(pointer.sync, { id: createSessionId(), after: null, seeded: false });
+}
+
+async function wakeHistorySync() {
+  try {
+    if (!globalThis.chrome?.alarms || await chrome.alarms.get(HISTORY_SYNC_WAKE)) return;
+    if (await readHistorySync()) await chrome.alarms.create(HISTORY_SYNC_WAKE, { delayInMinutes: 0.5 });
+  } catch { /* periodic alarm retries pending writes */ }
+}
+
+export async function readHistorySync(withCount = false) {
+  const db = await openHistoryDB();
+  const tx = db.transaction([IMPORT_META_STORE, IMPORT_STORE], "readonly");
+  const pointer = await requestToPromise(tx.objectStore(IMPORT_META_STORE).get(ACTIVE_GENERATION_ID));
+  const sync = pointer?.sync;
+  if (sync && withCount) sync.pending = await requestToPromise(tx.objectStore(IMPORT_STORE).count(syncRange()));
+  return sync || null;
+}
+
+export async function setHistorySync(config, expectedId) {
+  return runImportTransaction([IMPORT_META_STORE, IMPORT_STORE], async tx => {
+    const store = tx.objectStore(IMPORT_META_STORE);
+    const pointer = await requestToPromise(store.get(ACTIVE_GENERATION_ID)) || { sessionId: ACTIVE_GENERATION_ID };
+    if (expectedId !== undefined && (pointer.sync?.id || null) !== expectedId) throw Error("Sync settings changed");
+    resetSyncScan(tx, pointer, true);
+    if (config) pointer.sync = { ...config, id: createSessionId(), after: null, seeded: false, cursor: 0 };
+    store.put(pointer);
+  });
+}
+
+export async function nextHistoryBatch() {
+  const db = await openHistoryDB();
+  const tx = db.transaction([IMPORT_META_STORE, IMPORT_STORE, HISTORY_STORE], "readonly");
+  const pointer = await requestToPromise(tx.objectStore(IMPORT_META_STORE).get(ACTIVE_GENERATION_ID));
+  const sync = pointer?.sync;
+  if (!sync) return null;
+  const { generation } = pointer;
+  const seed = !sync.seeded;
+  const prefix = generation ? [generation] : [];
+  const range = !seed ? syncRange() : IDBKeyRange.bound(
+    sync.after ? [...prefix, ...sync.after] : [...prefix, ""], [...prefix, []], !!sync.after
+  );
+  const store = tx.objectStore(seed && !generation ? HISTORY_STORE : IMPORT_STORE);
+  const rows = await requestToPromise(store.getAll(range, HISTORY_SYNC_LIMIT + 1));
+  const records = [], tickets = [];
+  let bytes = 2, after = sync.after;
+  for (const row of rows) {
+    const record = normalizeHistoryRecord(row, { strict: true });
+    const length = UTF8_ENCODER.encode(JSON.stringify(record)).byteLength;
+    bytes += 4 * Math.ceil((length + 16) / 3) + 128;
+    if (bytes > HISTORY_SYNC_BYTES || records.length === HISTORY_SYNC_LIMIT) break;
+    records.push(record);
+    if (seed) after = recordKey(row);
+    else tickets.push(row.ticket);
+  }
+  return { sync, records, tickets, after, more: rows.length > records.length };
+}
+
+export async function failHistoryBatch(id, error) {
+  return runImportTransaction([IMPORT_META_STORE], async tx => {
+    const store = tx.objectStore(IMPORT_META_STORE);
+    const pointer = await requestToPromise(store.get(ACTIVE_GENERATION_ID));
+    if (pointer?.sync?.id !== id) return;
+    const sync = pointer.sync;
+    sync.failures = Math.min(7, (sync.failures || 0) + 1);
+    sync.retryAt = Date.now() + Math.min(3600000, 30000 * 2 ** (sync.failures - 1));
+    sync.error = error;
+    store.put(pointer);
+  });
+}
+
+export async function commitHistoryBatch(batch, response) {
+  const { sync: snapshot, records, tickets } = batch;
+  if (response?.version !== 2 || response.epoch !== snapshot.epoch ||
+      typeof response.more !== "boolean" || !Array.isArray(response.changes) ||
+      response.changes.length > HISTORY_SYNC_LIMIT || (response.more && !response.changes.length)) {
+    throw Error("Invalid sync response");
+  }
+  let cursor = snapshot.cursor;
+  const changes = new Map();
+  for (const change of response.changes) {
+    if (!Number.isSafeInteger(change.seq) || change.seq <= cursor) throw Error("Invalid sync cursor");
+    cursor = change.seq;
+    const row = normalizeHistoryRecord(change.record, { strict: true });
+    const key = JSON.stringify(recordKey(row));
+    if (changes.has(key)) throw Error("Duplicate sync identity");
+    changes.set(key, row);
+  }
+  const result = await runImportTransaction([IMPORT_META_STORE, IMPORT_STORE, HISTORY_STORE], async tx => {
+    const meta = tx.objectStore(IMPORT_META_STORE);
+    const pointer = await requestToPromise(meta.get(ACTIVE_GENERATION_ID));
+    const sync = pointer?.sync;
+    if (sync?.id !== snapshot.id || sync.cursor !== snapshot.cursor) return null;
+    const outbox = tx.objectStore(IMPORT_STORE);
+    const generation = pointer.generation;
+    const live = generation ? outbox : tx.objectStore(HISTORY_STORE);
+    const prefix = generation ? [generation] : [];
+    const rows = [...changes.values()];
+    const existing = await Promise.all(rows.map(async row => {
+      const key = [...prefix, ...recordKey(row)];
+      const found = await requestToPromise(live.getKey(key));
+      if (found || row.source !== "default") return found;
+      return requestToPromise(live.getKey([...prefix, "pawchive", ...key.slice(-3)]));
+    }));
+    let added = 0, bytes = 0;
+    rows.forEach((row, index) => {
+      if (existing[index]) return;
+      live.add(generation ? { sessionId: generation, ...row } : row);
+      added++;
+      bytes += estimateRecordBytes(row);
+    });
+    if (added && generation) {
+      const stats = await requestToPromise(meta.get(generation));
+      stats.receivedRecords += added;
+      stats.receivedBytes += bytes;
+      stats.updatedAtMs = Date.now();
+      meta.put(stats);
+    }
+    // A download may have replaced the same queued identity during the fetch.
+    await Promise.all(tickets.map(async (ticket, index) => {
+      const key = [ACTIVE_GENERATION_ID, ...recordKey(records[index])];
+      const queued = await requestToPromise(outbox.get(key));
+      if (queued?.ticket === ticket) outbox.delete(key);
+    }));
+    if (!sync.seeded) {
+      sync.after = batch.more ? batch.after : null;
+      sync.seeded = !batch.more;
+    }
+    const pending = await requestToPromise(outbox.getAllKeys(syncRange(), 1));
+    const more = batch.more || response.more || pending.length > 0;
+    Object.assign(sync, { cursor, error: "", failures: 0, retryAt: 0, more });
+    if (!more) sync.lastSuccess = Date.now();
+    meta.put(added ? revisedActivePointer(pointer) : pointer);
+    return { added, more };
+  });
+  if (result?.added) await safeIncrementStorageVersion();
+  return result;
 }
 
 export async function exportDB(maxBytes = Infinity) {

@@ -17,7 +17,7 @@ const UTF8_ENCODER = new TextEncoder();
 let configMutationQueue = Promise.resolve();
 let trueDownRuleSyncRevision = 0;
 
-function withConfigMutation(task) {
+export function withConfigMutation(task) {
   const run = configMutationQueue.then(task, task);
   configMutationQueue = run.then(() => undefined, () => undefined);
   return run;

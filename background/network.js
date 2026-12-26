@@ -1,8 +1,35 @@
 // background/network.js - network helpers (API fetch, cookies)
-import { API, PAW } from './constants.js';
+import { API, PAW, HISTORY_SYNC_BYTES, HISTORY_SYNC_LIMIT } from './constants.js';
 import { createNotification } from './notifications.js';
 
 export const PAWCHIVE_CLOUDFLARE_ERROR_CODE = 'PAWCHIVE_CLOUDFLARE_BLOCKED';
+
+export async function requestHistorySync({ origin, token }, batch) {
+  const url = new URL(origin);
+  if (url.origin !== origin || url.protocol !== "https:" || url.port || url.hostname.includes("*")
+      || !/^[a-f0-9]{64}$/.test(token)) throw Error("invalid");
+  if (!await chrome.permissions.contains({ origins: [origin + "/*"] })) throw Error("permission");
+  const response = await fetch(origin + "/v2/history", {
+    method: batch ? "POST" : "GET",
+    headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+    body: batch ? JSON.stringify(batch) : undefined,
+    credentials: "omit", redirect: "error", cache: "no-store", referrerPolicy: "no-referrer",
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    if ([401, 403].includes(response.status)) throw Error("auth");
+    if (response.status === 409) throw Error("epoch");
+    throw Error("network");
+  }
+  const data = JSON.parse(await readLimitedResponseText(response, HISTORY_SYNC_BYTES + 1024, "Sync"));
+  if (data?.version !== 2 || typeof data.epoch !== "string" || !/^[a-z0-9.-]{1,96}$/.test(data.epoch)
+      || !/^[a-f0-9]{64}$/.test(data.keyId)
+      || (batch && (!Array.isArray(data.changes) || data.changes.length > HISTORY_SYNC_LIMIT))) {
+    throw Error("invalid");
+  }
+  return data;
+}
 
 export const PAWCHIVE_CLOUDFLARE_NOTIFICATION_ID = 'pawchive-cloudflare-blocked';
 const PAWCHIVE_CLOUDFLARE_NOTICE_COOLDOWN_MS = 5 * 60 * 1000;
