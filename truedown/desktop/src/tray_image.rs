@@ -47,11 +47,7 @@ pub fn track(tray: tauri::tray::TrayIcon) {
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         }
     });
-    #[cfg(target_os = "macos")]
-    {
-        let _ = tray.set_icon_as_template(true);
-    }
-    #[cfg(target_os = "linux")]
+    #[cfg(not(windows))]
     let _ = tray;
 }
 

@@ -134,7 +134,7 @@ impl Storage {
             // so unrelated profiles cannot share cookies or localStorage.
             let version = objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersion();
             if version.majorVersion >= 14 {
-                builder.data_store_identifier(self.identifier)
+                builder.profile_identifier(self.identifier)
             } else {
                 builder.incognito(true)
             }

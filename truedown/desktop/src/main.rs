@@ -453,7 +453,7 @@ fn main() {
             let icon =
                 tray_image::image_for_pixels(if cfg!(target_os = "macos") { 36 } else { 32 })?;
             let tray = TrayIconBuilder::with_id("main-tray")
-                .icon(icon)
+                .icon_templated(icon)
                 .tooltip("TrueDown")
                 .show_menu_on_left_click(menu_on_left_click);
             // AppIndicator/macOS own tray popup placement and activation.
