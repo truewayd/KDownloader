@@ -173,6 +173,8 @@ try {
       await page.waitForFunction(() => document.getElementById("lan-feedback").textContent === "局域网设置已保存。");
       assert.equal(fixture["/settings/lan-transfer"].mode, "send");
       assert.match(await page.locator("#lan-jobs").textContent(), /接收设备已入队/);
+      assert.equal(await page.evaluate(() => document.scrollingElement.scrollHeight - innerHeight), 0,
+        "expanding LAN controls must not extend the window scroll range");
     }
     const noticeCount = await page.locator(".kd-notice").count();
     await page.evaluate(() => KDComponents.prepareNotices());

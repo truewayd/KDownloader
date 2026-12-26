@@ -156,15 +156,17 @@ if (process.argv.includes("--serve")) {
             if (mode !== "expanded") {
               const wide = await page.locator("#workspace-speed").evaluate(speed => {
                 const available = speed.closest("#workspace-traffic").clientWidth;
+                const motion = getComputedStyle(speed.closest(".traffic-speed")).transitionDuration;
                 speed.style.letterSpacing = "3px";
                 try {
-                  return { available, width: speed.clientWidth, required: speed.scrollWidth,
-                    height: speed.clientHeight, lines: speed.scrollHeight };
+                  return { available, motion, width: speed.clientWidth, required: speed.scrollWidth,
+                    height: speed.clientHeight, requiredHeight: speed.scrollHeight };
                 } finally {
                   speed.style.removeProperty("letter-spacing");
                 }
               });
-              assert.ok(wide.width === wide.available && wide.required <= wide.available && wide.lines <= wide.height,
+              assert.equal(wide.motion, "0s", "reduced motion must not interpolate the compact speed width");
+              assert.ok(wide.width === wide.available && wide.required <= wide.available && wide.requiredHeight <= wide.height,
                 `${scenario}/${mode}: wide glyphs fit the compact rail ${JSON.stringify(wide)}`);
             }
             assert.equal(geometry.chartVisible, mode === "expanded", `${scenario}/${mode}: speed chart visibility`);

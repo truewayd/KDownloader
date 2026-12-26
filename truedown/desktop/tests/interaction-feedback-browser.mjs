@@ -122,7 +122,7 @@ try {
     const searchSizes = await page.locator("#settings-search").evaluate(node => [node.offsetHeight, getComputedStyle(node).paddingLeft, getComputedStyle(node).paddingRight]);
     assert.deepEqual(searchSizes, [36, "36px", "36px"]);
     await page.emulateMedia({ reducedMotion: "reduce" });
-    assert.equal(await page.locator(".navigation-indicator").evaluate(node => getComputedStyle(node).transitionDuration), "0.001s");
+    assert.equal(await page.locator(".navigation-indicator").evaluate(node => getComputedStyle(node).transitionDuration), "0s");
     await page.emulateMedia({ forcedColors: "active" });
     assert.equal(await page.locator('[data-select-task][value="1"]').evaluate(node => getComputedStyle(node).appearance), "auto");
     assert.deepEqual(errors, []);
