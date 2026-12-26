@@ -51,7 +51,8 @@ async function supplementalLicenses(pkg, directory) {
     const revision = vcs.git?.sha1;
     // This published sys crate omits repository metadata. Its exact VCS
     // revision was verified against the upstream repository before vendoring.
-    let sourceRepository = pkg.repository || ({ "libappindicator-sys@0.9.0": "https://github.com/tauri-apps/libappindicator-rs" })[key];
+    let sourceRepository = pkg.repository || (["libappindicator-sys@0.9.0", "libappindicator-sys@0.10.0"].includes(key)
+      ? "https://github.com/tauri-apps/libappindicator-rs" : null);
     if (!sourceRepository) {
       for (const candidate of metadata.packages.filter(value => value.repository && active.has(value.id))) {
         try {

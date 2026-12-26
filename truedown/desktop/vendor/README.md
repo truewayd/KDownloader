@@ -9,7 +9,7 @@ Do not edit the Cargo registry cache or suppress advisories globally.
 
 - `glib 0.18.5`: backport the mutable FFI output pointer fix from
   https://github.com/gtk-rs/gtk-rs-core/pull/1343 for RUSTSEC-2024-0429.
-  Tauri's GTK3 stack requires GLib 0.18. A version-only scanner can still flag
+  The Linux regression target retains GLib 0.18. A version-only scanner can still flag
   this version; the reviewed source contains the fix. Run the Linux regression
   with optimization: `cargo test --locked --release --test dependencies`.
 - `glib-macros 0.18.5` and `gtk3-macros 0.18.2`: rename their dependency to the
@@ -17,6 +17,9 @@ Do not edit the Cargo registry cache or suppress advisories globally.
   providing the absolute crate name used by its attribute expansion.
   This removes `proc-macro-error` and its deprecated helper from the graph.
   The earlier replacement `proc-macro-error2` is also unmaintained and is not used.
+  The GTK macro patch is retained as a verified historical source only.
+  GTK 0.19 uses the registry's gtk3-macros 0.19.0, which has no dependency
+  on proc-macro-error. Do not apply the 0.18.2 patch to that dependency.
 - `urlpattern 0.3.0`: replace `unic-ucd-ident` with `unicode-id-start 1.4.0`,
   retaining ID_Start/ID_Continue semantics and the URLPattern-specific extra
   characters. This removes all five unmaintained UNIC crates. Unicode data
