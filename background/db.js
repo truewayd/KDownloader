@@ -1150,14 +1150,17 @@ export async function setHistorySync(config, expectedId, provider = "off") {
         resetRelayIndex(tx, pointer);
       } else {
         const { checkpoint, indexed, revision } = index;
-        const clean = checkpoint && checkpoint.revision === indexed && Number.isSafeInteger(tip);
-        if (clean && tip >= checkpoint.tip && indexed === revision) {
-          // An epoch is append-only. Resume after the last verified sequence.
-          const more = tip > checkpoint.tip;
-          Object.assign(pointer.sync, { seeded: true, cursor: checkpoint.tip, more, lastSuccess: more ? 0 : Date.now() });
-        } else if (clean && tip === checkpoint.tip) {
-          pointer.sync.replay = { after: indexed, through: revision };
-          pointer.sync.cursor = tip;
+        const resumable = checkpoint && checkpoint.revision === indexed &&
+          Number.isSafeInteger(tip) && tip >= checkpoint.tip;
+        if (resumable) {
+          // Always pull from the verified checkpoint, including when replaying offline additions.
+          pointer.sync.cursor = checkpoint.tip;
+          if (indexed < revision) {
+            pointer.sync.replay = { after: indexed, through: revision };
+          } else {
+            const more = tip > checkpoint.tip;
+            Object.assign(pointer.sync, { seeded: true, more, lastSuccess: more ? 0 : Date.now() });
+          }
         } else if (tip > 0) {
           pointer.sync.compare = true;
         }
@@ -1391,7 +1394,8 @@ export async function commitHistoryBatch(batch, response) {
       sync.seeded = !batch.more;
     }
     const pending = await requestToPromise(outbox.getAllKeys(syncRange(), 1));
-    const more = !!batch.fetchOnly || batch.more || response.more || pending.length > 0;
+    // Rebuilding the outbox alone cannot acknowledge changes since the last checkpoint.
+    const more = !!snapshot.replay || !!batch.fetchOnly || batch.more || response.more || pending.length > 0;
     const continuing = sync.more || !snapshot.seeded;
     sync.sent = (continuing ? sync.sent || 0 : 0) + records.length;
     sync.received = (continuing ? sync.received || 0 : 0) + rows.length;

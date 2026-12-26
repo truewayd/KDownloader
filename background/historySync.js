@@ -190,7 +190,8 @@ async function fetchMissing(sync, tip, ids, progress) {
 async function reconcile(sync, progress) {
   if (sync.replay) {
     for await (const row of journal(sync, sync.replay.after, sync.replay.through)) {
-      await queueHistoryDiff(sync.id, row.keys);
+      // Entries with IDs were already exchanged before an interrupted sync.
+      if (!row.ids) await queueHistoryDiff(sync.id, row.keys);
     }
     return finishReconcile(sync, sync.cursor);
   }
