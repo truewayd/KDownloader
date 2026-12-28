@@ -133,6 +133,27 @@ try {
     }
     assert.equal(await page.locator("#tasks-wrap .kd-page-placeholder").isVisible(), false);
     if (width === 1200) {
+      const slides = await page.evaluate(async () => {
+        const table = document.querySelector(".tasks-table"), sidebar = document.querySelector(".sidebar");
+        const toggle = document.querySelector(".sidebar-toggle");
+        const changes = [];
+        const observer = new MutationObserver(records => changes.push(...records));
+        observer.observe(table, { attributes: true, attributeFilter: ["style"] });
+        const frame = () => new Promise(requestAnimationFrame);
+        const initial = table.offsetWidth;
+        const widths = [];
+        for (let n = 0; n < 2; n++) {
+          toggle.click();
+          await Promise.all(sidebar.getAnimations().map(animation => animation.finished));
+          await frame();
+          await frame();
+          widths.push(table.offsetWidth);
+        }
+        observer.disconnect();
+        return { initial, widths, writes: changes.length };
+      });
+      assert.ok(slides.widths[0] > slides.initial && slides.widths[1] === slides.initial, JSON.stringify(slides));
+      assert.ok(slides.writes <= 4, `Avoid per-frame table resizes: ${JSON.stringify(slides)}`);
       const mediaChanges = await page.evaluate(() => {
         const original = currentTasks;
         const redraw = changes => renderTasks([{ ...original[0], revision: 19, ...changes }, ...original.slice(1)], "fixture");
@@ -458,7 +479,10 @@ try {
     assert.equal(imageSource.includes('<animate attributeName="x1"'), !reducedMotion, "gradient anchors move only when motion is allowed");
     const geometry = await page.evaluate(() => {
       const table = document.querySelector(".tasks-table"), row = table.querySelector(".task-rows tr");
-      const svg = decodeURIComponent(table.style.getPropertyValue("--task-placeholder-static"));
+      const svg = decodeURIComponent(table.querySelector(".task-spacer").style.getPropertyValue("--task-placeholder-static"));
+      for (const key of ["--task-table-width", "--task-placeholder-static", "--task-placeholder-animated"]) {
+        if (getComputedStyle(row).getPropertyValue(key)) throw new Error(`Loaded rows inherit spacer geometry: ${key}`);
+      }
       const bounds = row.getBoundingClientRect();
       const icon = row.querySelector(".task-file-cell > .icon").getBoundingClientRect();
       return { svg, x: Math.round((icon.x - bounds.x) * 10) / 10, width: Math.round(icon.width * 10) / 10 };
@@ -493,6 +517,8 @@ try {
     await page.locator("#tasks-wrap").evaluate(node => { node.scrollTop = node.scrollHeight; });
     await page.waitForFunction(() => currentTasks.at(-1)?.id === 2400);
     assert.equal(await page.locator(".task-rows tr").last().getAttribute("aria-rowindex"), "2401");
+    await page.waitForFunction(() => document.querySelector(".task-rows tr:last-child td-file-name")?.shadowRoot?.textContent.endsWith(".mp4"));
+    assert.ok(await page.locator('.task-rows tr:last-child .row-actions [data-action="open-file"]').isVisible());
     await page.locator("#task-search").fill("Movie 2400.mp4");
     await page.waitForFunction(() => currentTotal === 1);
     assert.equal(await page.locator("#tasks-wrap").evaluate(node => node.scrollTop), 0);

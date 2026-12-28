@@ -58,7 +58,7 @@ function updateTaskScrollShadows(scroller, overflow = scroller.scrollWidth - scr
 
 let taskHeadingMinWidthCache = { key: "", values: new Map() };
 
-function applyTaskColumnLayout(table) {
+function applyTaskColumnLayout(table, viewport = els.tasksWrap.clientWidth) {
   const hiddenValue = [...hiddenTaskColumns].join(" ");
   if (table.dataset.hiddenColumns !== hiddenValue) table.dataset.hiddenColumns = hiddenValue;
   const visible = taskColumnOrder.filter(field => !hiddenTaskColumns.has(field));
@@ -91,7 +91,6 @@ function applyTaskColumnLayout(table) {
     }
     widths[field] = Math.max(widths[field], minWidth);
   }
-  const viewport = els.tasksWrap.clientWidth;
   const focused = document.activeElement;
   const actionGroup = focused?.closest(".row-actions");
   const condensed = viewport < 600;
@@ -118,17 +117,23 @@ function applyTaskColumnLayout(table) {
     spare = 0;
   }
   table.style.width = `${Math.max(minimum, viewport)}px`;
-  table.style.setProperty("--task-table-width", table.style.width);
   table.toggleAttribute("data-fill", spare > 0);
   table.querySelector("col.col-fill").style.width = `${spare}px`;
   for (const field of visible) {
     table.querySelector(`col.col-${field}`).style.width = `${widths[field]}px`;
     const separator = table.querySelector(`.task-heading-${field} .task-resizer`);
-    separator.setAttribute("aria-valuemin", minTaskColumnWidth);
-    separator.setAttribute("aria-valuemax", Math.max(maxTaskColumnWidth, widths[field]));
-    separator.setAttribute("aria-valuenow", widths[field]);
+    if (separator.getAttribute("aria-valuenow") !== String(widths[field])) {
+      separator.setAttribute("aria-valuemin", minTaskColumnWidth);
+      separator.setAttribute("aria-valuemax", Math.max(maxTaskColumnWidth, widths[field]));
+      separator.setAttribute("aria-valuenow", widths[field]);
+    }
   }
-  for (const cell of table.querySelectorAll(".task-spacer .spacer-data")) cell.colSpan = visible.length + Number(spare > 0);
+  const span = visible.length + Number(spare > 0);
+  for (const spacer of table.querySelectorAll(".task-spacer")) {
+    spacer.style.setProperty("--task-table-width", table.style.width);
+    const cell = spacer.querySelector(".spacer-data");
+    if (cell.colSpan !== span) cell.colSpan = span;
+  }
   table.taskPlaceholderLayout = "";
 }
 

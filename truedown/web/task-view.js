@@ -116,7 +116,33 @@ function initTaskViewport() {
     if (table) { applyTaskColumnLayout(table); updateTaskPlaceholders(table); }
     schedule();
   };
-  const observer = new ResizeObserver(update);
+  const sidebar = document.getElementById("workspace-sidebar");
+  let slide;
+  const observer = new ResizeObserver(() => {
+    const table = els.tasksContainer.querySelector(".tasks-table");
+    if (!table) return;
+    // Size the table for the wider endpoint once. Sticky actions follow the
+    // viewport while the sidebar slides, without refitting 100 names per frame.
+    const transition = sidebar.getAnimations().find(item => item.transitionProperty === "flex-basis");
+    if (!transition) {
+      slide = null;
+      update();
+      return;
+    }
+    if (slide === transition) return;
+    slide = transition;
+    if (document.documentElement.classList.contains("sidebar-collapsed")) {
+      const compact = parseFloat(getComputedStyle(sidebar).getPropertyValue("--sidebar-compact-width"));
+      const width = Math.round(els.tasksWrap.clientWidth + sidebar.getBoundingClientRect().width - compact);
+      applyTaskColumnLayout(table, width);
+    }
+    const settle = () => {
+      if (slide !== transition) return;
+      slide = null;
+      update();
+    };
+    transition.finished.then(settle, settle);
+  });
   observer.observe(els.tasksWrap);
   const theme = matchMedia("(prefers-color-scheme: dark)");
   theme.addEventListener("change", update);
@@ -146,6 +172,7 @@ function initTaskViewport() {
   window.addEventListener("pagehide", event => {
     if (event.persisted) return;
     cancelAnimationFrame(taskViewportFrame);
+    slide = null;
     observer.disconnect();
     theme.removeEventListener("change", update);
     window.removeEventListener("truedown:language-changed", updateLanguage);
@@ -337,8 +364,12 @@ function updateTaskPlaceholders(table) {
     `</linearGradient></defs><rect width="${width}" height="${taskRowHeight}" fill="url(#light)" mask="url(#rows)"/>`,
   ].join("");
   const image = content => `url("data:image/svg+xml,${encodeURIComponent(open + base + content + "</svg>")}")`;
-  table.style.setProperty("--task-placeholder-static", image(""));
-  table.style.setProperty("--task-placeholder-animated", image(shimmer));
+  // Inherited table variables would invalidate every mounted cell on resize.
+  const still = image(""), animated = image(shimmer);
+  for (const spacer of table.querySelectorAll(".task-spacer")) {
+    spacer.style.setProperty("--task-placeholder-static", still);
+    spacer.style.setProperty("--task-placeholder-animated", animated);
+  }
 }
 
 function reconcileTaskRows(body, tasks, epoch = "", groupsRevision = 0) {

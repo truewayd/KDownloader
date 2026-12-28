@@ -1,6 +1,7 @@
 /* Workspace layout; controls and state visuals remain in styles.css. */
-:root { --navigation-width: 216px; --sidebar-compact-width: 68px; --sidebar-width: var(--navigation-width); --settings-nav-width: var(--navigation-width); --task-row-height: 64px; }
-:root.sidebar-collapsed { --sidebar-width: var(--sidebar-compact-width); }
+:root { --navigation-width: 216px; --sidebar-compact-width: 68px; --settings-nav-width: var(--navigation-width); --task-row-height: 64px; }
+.sidebar { --sidebar-width: var(--navigation-width); }
+.sidebar-collapsed .sidebar { --sidebar-width: var(--sidebar-compact-width); }
 :root { --task-toolbar-block-inset: 12px; }
 [hidden] { display: none !important; }
 #task-load-status { margin: 12px 24px 0; }
@@ -494,7 +495,7 @@
 }
 @media (max-width: 720px) {
   :root { --task-toolbar-block-inset: 10px; }
-  :root:not(.sidebar-collapsed) { --sidebar-width: min(208px, 85vw); }
+  :root:not(.sidebar-collapsed) .sidebar { --sidebar-width: min(208px, 85vw); }
   .nav-count { display: none; }
   body { overflow: hidden; }
   .app-shell { min-height: 0; }
@@ -530,6 +531,10 @@
 #tasks-wrap { --task-actions-width: 178px; scroll-padding-inline: 32px var(--task-actions-width); }
 .task-rows > tr { height: var(--task-row-height); }
 .tasks-table .task-rows td { height: var(--task-row-height); padding-block: 8px; white-space: nowrap; }
+/* Keep fixed-height cells and sticky edges in layout. Defer their expensive
+   descendants (SVG actions and measured names) outside the viewport. */
+.task-rows .row-actions { content-visibility: auto; contain-intrinsic-block-size: 30px; }
+.task-rows .task-file-cell { content-visibility: auto; contain-intrinsic-block-size: 40px; }
 .task-rows .task-file-cell > div { min-width: 0; }
 .tasks-table tbody.task-spacer tr td { padding: 0; border: 0; background: transparent; line-height: 0; }
 /* Paint unloaded rows across the full scroll range without adding task nodes.

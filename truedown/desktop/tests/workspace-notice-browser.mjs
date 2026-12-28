@@ -89,6 +89,24 @@ try {
     assert.deepEqual(await shown(), [], "old completed tasks are not a new event");
     assert.equal(await page.locator("#workspace-speed").textContent(), "0 B/s");
     assert.equal(await page.locator("#exit-truedown-btn").count(), 0);
+    await page.locator(".empty-illustration").waitFor();
+    await page.evaluate(async () => {
+      await new Promise(requestAnimationFrame);
+      const sidebar = document.getElementById("workspace-sidebar");
+      window.emptyResizeChecks = 0;
+      sidebar.getAnimations = function (...args) {
+        emptyResizeChecks++;
+        return Element.prototype.getAnimations.apply(this, args);
+      };
+    });
+    for (const width of [1000, 940, 1080]) {
+      await page.setViewportSize({ width, height: 760 });
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    }
+    assert.equal(await page.evaluate(() => {
+      delete document.getElementById("workspace-sidebar").getAnimations;
+      return emptyResizeChecks;
+    }), 0, "an empty viewport skips the table animation check on resize");
     summary = { downloading: 2, downloadSpeed: 1048576, error: 0 };
     limit = 2 * 1048576;
     await page.evaluate(() => { refreshAndSchedule(true); scheduleSystemUpdateRefresh(true); });

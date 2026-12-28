@@ -24,9 +24,12 @@ function initWorkspace() {
       if (link.dataset.taskFilter === "all") {
         currentCategory = "";
         currentModule = "";
-        resetTaskViewport();
-        updateTaskNavigation();
-        if (currentPage === "tasks") refreshAndSchedule(true);
+        // A changed filter already resets the viewport and starts a read.
+        if (!filter || filter.value === "all") {
+          resetTaskViewport();
+          updateTaskNavigation();
+          if (currentPage === "tasks") refreshAndSchedule(true);
+        }
       }
       if (filter && filter.value !== link.dataset.taskFilter) {
         filter.value = link.dataset.taskFilter;
@@ -182,19 +185,25 @@ function initNavigationIndicator() {
     }
   });
   mutations.observe(nav, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-current", "open", "hidden"] });
+  // Row offsets depend on the heights of the links and disclosures, not
+  // the viewport height. Avoid forcing layout in the window resize event.
+  const heights = new WeakMap();
   const resize = new ResizeObserver(entries => {
-    // Keep the indicator attached to its row while a disclosure moves it.
-    followLayout ||= entries.some(entry => entry.target !== nav);
+    let changed = false;
+    for (const { target, contentRect } of entries) {
+      if (heights.get(target) === contentRect.height) continue;
+      heights.set(target, contentRect.height);
+      changed = true;
+    }
+    if (!changed) return;
+    followLayout = true;
     schedule();
   });
-  resize.observe(nav);
-  nav.querySelectorAll(".nav-section").forEach(section => resize.observe(section));
-  window.addEventListener("resize", schedule);
+  nav.querySelectorAll(":scope > a, .nav-section").forEach(row => resize.observe(row));
   window.addEventListener("pagehide", () => {
     cancelAnimationFrame(frame);
     mutations.disconnect();
     resize.disconnect();
-    window.removeEventListener("resize", schedule);
   }, { once: true });
   schedule();
 }

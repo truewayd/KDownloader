@@ -1239,6 +1239,8 @@ function renderTasks(tasks, epoch = "") {
 
   if (!currentTasks.length) {
     els.tasksContainer.innerHTML = emptyMarkup();
+    els.tasksWrap.removeAttribute("data-overflow-left");
+    els.tasksWrap.removeAttribute("data-overflow-right");
     syncSelectionControls();
     if (focusKey) els.taskSearch.focus({ preventScroll: true });
     return;
@@ -1424,7 +1426,8 @@ function renderBatchCount(text) {
 function taskSelectionScope() { return JSON.stringify([currentFilter, currentSearch, currentCategory, currentModule]); }
 
 function updateMetrics(summary) {
-  els.taskCount.textContent = summary.total;
+  const total = String(summary.total);
+  if (els.taskCount.textContent !== total) els.taskCount.textContent = total;
   els.retryAllBtn.disabled = summary.error === 0 || els.retryAllBtn.getAttribute("aria-busy") === "true";
   els.clearDoneBtn.disabled = summary.done === 0;
   els.pauseQueueBtn.disabled = summary.queued + summary.downloading === 0 || els.pauseQueueBtn.getAttribute("aria-busy") === "true";
