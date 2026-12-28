@@ -4,10 +4,14 @@ if (window.__TRUEDOWN_PLATFORM__) {
   const contrast = matchMedia("(forced-colors: active)");
   const colorScheme = matchMedia("(prefers-color-scheme: dark)");
   let updating = false, dirty = false, disposed = false;
-  const updateMaterial = async () => {
+  const updateMaterial = async event => {
     if (disposed) return;
     dirty = true;
-    if (transparency.matches || contrast.matches) document.documentElement.dataset.material = "solid";
+    // Keep the previous native theme from showing through newly recolored text.
+    const switchingTheme = event?.target === colorScheme && document.documentElement.dataset.material === "native";
+    if (transparency.matches || contrast.matches || switchingTheme) {
+      document.documentElement.dataset.material = "solid";
+    }
     if (updating) return;
     updating = true;
     try {

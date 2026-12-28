@@ -209,16 +209,35 @@ try {
     summary.error = 2;
     await page.evaluate(() => refreshAndSchedule(true));
     assert.deepEqual(await shown(), ["failed", "traffic"]);
-    // Simulate a valid caption with the opposite client backing. WebView-only
-    // captures cannot establish the final appearance of a DWM composition.
-    await page.evaluate(dark => {
-      const root = document.documentElement;
-      root.dataset.material = "native";
-      root.style.backgroundColor = dark ? "white" : "black";
-      root.style.backgroundImage = "linear-gradient(var(--kd-bg) var(--native-titlebar-height), transparent var(--native-titlebar-height))";
-    }, colorScheme === "dark");
-    await page.screenshot({ path: path.join(screenshots, `${colorScheme}-opposite-backing.png`), animations: "disabled" });
-    const contrast = await page.evaluate(() => {
+    // A tinted backdrop makes any extra layer below the caption visible.
+    const tint = colorScheme === "dark" ? [50, 36, 32] : [236, 225, 219];
+    await page.evaluate(rgb => {
+      document.documentElement.dataset.material = "native";
+      document.documentElement.style.backgroundColor = `rgb(${rgb.join(" ")})`;
+    }, tint);
+    const seam = await page.screenshot({ animations: "disabled" });
+    const pixels = await page.evaluate(async data => {
+      const img = new Image();
+      img.src = "data:image/png;base64," + data;
+      await img.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = img.width;
+      canvas.height = img.height;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0);
+      const edge = document.querySelector(".native-titlebar").getBoundingClientRect().bottom;
+      const sample = (x, y) => [...ctx.getImageData(x, y, 1, 1).data];
+      const panel = document.querySelector("#tasks-page").getBoundingClientRect();
+      return [sample(6, edge - 1), sample(6, edge), sample(6, edge + 4), sample(6, innerHeight / 2),
+        sample(panel.x - 3, innerHeight / 2), sample(innerWidth - 1, edge + 1), sample(6, innerHeight - 1)];
+    }, seam.toString("base64"));
+    for (const pixel of pixels) assert.deepEqual(pixel, [...tint, 255], "Mica must be continuous at the caption and outer insets");
+    assert.deepEqual(await page.locator("#tasks-page").evaluate(node => {
+      const style = getComputedStyle(node);
+      return [style.boxShadow, style.outlineStyle, style.outlineWidth];
+    }), ["none", "solid", "1px"]);
+
+    const checkContrast = async () => page.evaluate(() => {
       const ctx = document.createElement("canvas").getContext("2d");
       const luminance = () => {
         const channels = Array.from(ctx.getImageData(0, 0, 1, 1).data).slice(0, 3).map(v => v / 255)
@@ -237,16 +256,19 @@ try {
         return [selector, (Math.max(text, bg) + .05) / (Math.min(text, bg) + .05), bg];
       });
     });
-    // Measure the plain rail separately from the selected row's tint.
-    const rail = contrast.find(([selector]) => selector === "#settings-btn")[2];
-    assert.ok(rail > .09 && rail < .6, JSON.stringify(contrast));
-    assert.ok(contrast.every(([, ratio]) => ratio >= 4.5), JSON.stringify(contrast));
-    console.log(colorScheme, "opposite backing contrast", contrast);
-    await page.evaluate(() => {
-      document.documentElement.style.removeProperty("background-color");
-      document.documentElement.style.removeProperty("background-image");
-      document.documentElement.dataset.material = "solid";
-    });
+    const nativeContrast = await checkContrast();
+    assert.ok(nativeContrast.every(([, ratio]) => ratio >= 4.5), JSON.stringify(nativeContrast));
+    // A failed native readback on focus must cover a mismatched backing.
+    await page.evaluate(dark => {
+      document.documentElement.style.backgroundColor = dark ? "white" : "black";
+      window.dispatchEvent(new Event("focus"));
+    }, colorScheme === "dark");
+    await page.waitForFunction(() => document.documentElement.dataset.material === "solid");
+    await page.screenshot({ path: path.join(screenshots, `${colorScheme}-opposite-backing.png`), animations: "disabled" });
+    const fallbackContrast = await checkContrast();
+    assert.ok(fallbackContrast.every(([, ratio]) => ratio >= 4.5), JSON.stringify(fallbackContrast));
+    console.log(colorScheme, "rail contrast", { nativeContrast, fallbackContrast });
+    await page.evaluate(() => document.documentElement.style.removeProperty("background-color"));
     await page.locator(".sidebar-toggle").click();
     assert.deepEqual(await shown(), ["failed", "traffic"]);
     assert.equal(await page.locator("#workspace-limit-action").isVisible(), true);

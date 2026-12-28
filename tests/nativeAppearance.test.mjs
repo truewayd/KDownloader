@@ -37,7 +37,7 @@ function appearance(platform = "windows", dark = false) {
     change(query, matches) {
       const media = queries.get(query);
       media.matches = matches;
-      media.listeners.forEach(listener => listener({ matches }));
+      media.listeners.forEach(listener => listener({ target: media, matches }));
     },
     focus() { events.get("focus")(); },
     dispose() { events.get("pagehide")(); },
@@ -59,6 +59,7 @@ test("native material follows the web color scheme while browser dashboards stay
     await setImmediate();
     assert.equal(app.dataset.material, "native");
     app.change(darkQuery, !dark);
+    assert.equal(app.dataset.material, "solid", "cover the old theme until native readback settles");
     assert.deepEqual(app.calls[1].args, { enabled: true, dark: !dark });
     app.calls[1].resolve(true);
     await setImmediate();

@@ -22,10 +22,17 @@
 [data-material="native"] .settings-nav { background: var(--native-chrome); }
 [data-material="native"] #settings-form { background: var(--kd-surface); }
 :root[data-platform="windows"] { --native-chrome: transparent; }
-/* A driver can expose the wrong backing color below a valid DWM caption.
-   Cover the rail and outer insets together, leaving the caption untouched. */
-:root[data-platform="windows"][data-material="native"]:is([data-native-window="main"], [data-native-window="settings"]) .app-shell {
-  background: color-mix(in srgb, var(--kd-bg) 72%, transparent);
+/* The native caption and navigation share the same unobstructed backdrop.
+   Fixed content uses a contour. Keep elevation for transient surfaces. */
+:root[data-platform="windows"] :is(.dashboard > .task-panel, .dashboard > .task-detail-page, #settings-form),
+:root[data-platform="windows"][data-native-window="new-task"] #overlay > .modal {
+  box-shadow: none;
+}
+@media (forced-colors: none) and (prefers-contrast: no-preference) {
+  :root[data-platform="windows"] :is(.dashboard > .task-panel, .dashboard > .task-detail-page, #settings-form),
+  :root[data-platform="windows"][data-native-window="new-task"] #overlay > .modal {
+    outline: 1px solid rgb(0 0 0 / 7%);
+  }
 }
 :root[data-platform="windows"][data-material="native"] :is(.sidebar, .settings-nav) {
   --kd-muted: color-mix(in srgb, var(--kd-text) 65%, var(--kd-subtle));

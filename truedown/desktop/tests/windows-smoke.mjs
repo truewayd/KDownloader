@@ -178,7 +178,10 @@ async function appearance(page, kind) {
       material: document.documentElement.dataset.material,
       reducedTransparency: matchMedia("(prefers-reduced-transparency: reduce)").matches,
       root: color("html"), body: color("body"), working: color(working),
-      chrome: chrome.map(selector => ({ selector, ...color(selector) })),
+      shadow: getComputedStyle(document.querySelector(working)).boxShadow,
+      chrome: [".native-titlebar", ...chrome].map(selector => ({
+        selector, ...color(selector), image: getComputedStyle(document.querySelector(selector)).backgroundImage,
+      })),
       inset: parseFloat(kind === "about" ? outer.marginInlineStart : outer.paddingInlineStart),
       mainInsets: kind === "main" ? {
         top: parseFloat(outer.paddingBlockStart), right: parseFloat(outer.paddingInlineEnd),
@@ -246,6 +249,7 @@ async function verifyAppearance(pages, scheme, forcedColors = "none", reducedTra
     if (reducedTransparency) assert.equal(view.reducedTransparency, true);
     if (forcedColors !== "active") {
       assert.equal(view.scheme, scheme);
+      assert.equal(view.shadow, "none", `${kind} permanent content must not cast a floating shadow`);
       assert.ok(view.working.alpha === 1 || (view.material === "solid" && view.body.alpha === 1), `${kind} working surface must be opaque`);
       const working = view.working.alpha === 1 ? view.working : view.body;
       assert.equal(working.brightness > 128, scheme === "light", `${kind} working surface must match the native frame theme`);
@@ -260,8 +264,8 @@ async function verifyAppearance(pages, scheme, forcedColors = "none", reducedTra
       assert.equal(view.root.alpha, 0);
       assert.equal(view.body.alpha, 0);
       for (const chrome of view.chrome) {
-        const guarded = ["main", "settings"].includes(kind) && chrome.selector === ".app-shell";
-        assert.equal(chrome.alpha, guarded ? 0.72 : 0, `${kind} ${chrome.selector} must expose native material`);
+        assert.equal(chrome.alpha, 0, `${kind} ${chrome.selector} must expose native material`);
+        assert.equal(chrome.image, "none", `${kind} ${chrome.selector} must not tint the backdrop`);
       }
     } else {
       assert.equal(view.body.alpha, 1, `${kind} fallback must cover the native backdrop`);
