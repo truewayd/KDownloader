@@ -25,6 +25,7 @@ public sealed class TrueDownWindowState {
     public int[] clientSize;
     public int[] captionHits;
     public bool captionExcludedFromWebView;
+    public bool webViewCoversContent;
     public int captionDragHit;
     public bool captionDragExcludedFromWebView;
     public int topResizeHit;
@@ -160,6 +161,9 @@ public static class TrueDownNativeState {
                 caption = (TITLEBARINFOEX)Marshal.PtrToStructure(memory, typeof(TITLEBARINFOEX));
                 var child = FindWindowExW(window, IntPtr.Zero, "WRY_WEBVIEW", null);
                 state.captionExcludedFromWebView = child != IntPtr.Zero && GetWindowRgn(child, region) > 0;
+                state.webViewCoversContent = state.captionExcludedFromWebView
+                    && PtInRegion(region, client.right - 1, client.bottom - 1)
+                    && PtInRegion(region, 0, client.bottom - 1);
                 var hits = new List<int>();
                 foreach (var index in new int[] { 2, 3, 5 }) {
                     var rectangle = caption.rects[index];

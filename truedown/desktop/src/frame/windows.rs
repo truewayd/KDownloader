@@ -9,8 +9,8 @@ use windows_sys::Win32::{
         Dwm::{DwmDefWindowProc, DwmExtendFrameIntoClientArea, DwmFlush},
         Gdi::{
             BeginPaint, CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, EndPaint,
-            FillRect, GetStockObject, InvalidateRect, ScreenToClient, SetWindowRgn, BLACK_BRUSH,
-            HDC, HRGN, PAINTSTRUCT, RGN_AND, RGN_DIFF, RGN_OR,
+            FillRect, GetClipBox, GetStockObject, InvalidateRect, ScreenToClient, SetWindowRgn,
+            BLACK_BRUSH, HDC, HRGN, PAINTSTRUCT, RGN_AND, RGN_DIFF, RGN_OR,
         },
     },
     UI::{
@@ -34,6 +34,16 @@ struct Tooltip {
     session: u32,
     revision: u32,
     bounds: Option<super::TooltipBounds>,
+    base_clip: Option<CaptionClip>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct CaptionClip {
+    edge: i32,
+    top: i32,
+    left: i32,
+    right: i32,
+    bottom: i32,
 }
 
 type TooltipState = Rc<RefCell<Tooltip>>;
@@ -99,6 +109,7 @@ pub unsafe fn tooltip(
 ) -> Result<u32, String> {
     let shared = tooltip_state(hwnd).ok_or("Native frame unavailable")?;
     let mut state = shared.borrow_mut();
+    let was_revealing = state.bounds.is_some();
     if session == 0 {
         state.session = state
             .session
@@ -109,18 +120,34 @@ pub unsafe fn tooltip(
     } else if state.session == session && revision > state.revision {
         state.revision = revision;
         // Hover tooltips also belong to visible, inactive windows.
-        state.bounds = bounds.filter(|_| IsWindowVisible(hwnd) != 0);
+        state.bounds = bounds.filter(|bounds| {
+            let mut rect = RECT::default();
+            IsWindowVisible(hwnd) != 0
+                && GetClientRect(hwnd, &mut rect) != 0
+                && overlaps_caption(bounds, &rect, pixels(hwnd, CAPTION_HEIGHT))
+        });
+    } else {
+        return Ok(state.session);
     }
     let current = state.session;
     let revealing = state.bounds.is_some();
     drop(state);
-    refresh(hwnd);
+    if !was_revealing && !revealing {
+        return Ok(current);
+    }
+    refresh(hwnd, false);
     if revealing {
         // The DOM waits for this acknowledgement before presenting pixels.
         // Commit the region to DWM before releasing that first visible frame.
         DwmFlush();
     }
     Ok(current)
+}
+
+// Ordinary tooltips need neither a new WebView region nor a compositor wait.
+// Use the viewport ratio because WebView zoom can differ from monitor DPI.
+fn overlaps_caption(bounds: &super::TooltipBounds, rect: &RECT, top: i32) -> bool {
+    bounds.top * (rect.right as f64 / bounds.viewport_width) < top as f64
 }
 
 unsafe fn tooltip_region(bounds: super::TooltipBounds, rect: &RECT) -> HRGN {
@@ -322,19 +349,21 @@ unsafe fn webview(hwnd: HWND) -> HWND {
     FindWindowExW(hwnd, null_mut(), class.as_ptr(), std::ptr::null())
 }
 
-unsafe fn paint_backing(hwnd: HWND, dc: HDC, full_backdrop: bool) {
-    let mut rect = RECT::default();
-    if GetClientRect(hwnd, &mut rect) != 0 {
-        if !full_backdrop {
-            rect.bottom = pixels(hwnd, CAPTION_HEIGHT).min(rect.bottom);
-        }
-        // Clear only the parent backing. The WebView owns the working surfaces.
+unsafe fn paint_backing(hwnd: HWND, dc: HDC, mut rect: RECT, full_backdrop: impl FnOnce() -> bool) {
+    if rect.bottom <= rect.top || rect.right <= rect.left {
+        return;
+    }
+    // A caption-only repaint never needs a synchronous backdrop query.
+    let top = pixels(hwnd, CAPTION_HEIGHT);
+    if rect.bottom > top && !full_backdrop() {
+        rect.bottom = top;
+    }
+    if rect.bottom > rect.top {
         FillRect(dc, &rect, GetStockObject(BLACK_BRUSH));
     }
 }
 
-unsafe fn refresh(hwnd: HWND) {
-    let top = pixels(hwnd, CAPTION_HEIGHT);
+unsafe fn extend_caption(hwnd: HWND, top: i32) {
     DwmExtendFrameIntoClientArea(
         hwnd,
         &MARGINS {
@@ -345,24 +374,65 @@ unsafe fn refresh(hwnd: HWND) {
             ..Default::default()
         },
     );
-    let child = webview(hwnd);
+}
+
+unsafe fn refresh(hwnd: HWND, extend: bool) {
     let mut rect = RECT::default();
-    if child.is_null() || GetClientRect(child, &mut rect) == 0 {
+    if GetClientRect(hwnd, &mut rect) == 0 {
         return;
     }
+    let top = pixels(hwnd, CAPTION_HEIGHT);
+    if extend {
+        extend_caption(hwnd, top);
+    }
+    // WM_PAINT clears the exposed caption. Don't also request a background erase.
+    let strip = RECT {
+        bottom: top.min(rect.bottom),
+        ..rect
+    };
+    InvalidateRect(hwnd, &strip, 0);
+    let Some(shared) = tooltip_state(hwnd) else {
+        return;
+    };
+    let edge = resize_edge(hwnd);
+    let left =
+        pixels(hwnd, CAPTION_CONTENT_WIDTH).min((rect.right - pixels(hwnd, BUTTON_WIDTH)).max(0));
+    let (bounds, previous) = {
+        let state = shared.borrow();
+        (state.bounds, state.base_clip)
+    };
+    if bounds.is_none()
+        && previous.is_some_and(|clip| {
+            (clip.edge, clip.top, clip.left) == (edge, top, left)
+                && clip.right >= rect.right
+                && clip.bottom >= rect.bottom
+        })
+    {
+        return;
+    }
+    let child = webview(hwnd);
+    if child.is_null() {
+        return;
+    }
+    // The parent clips its child. Grow in chunks so a delayed WebView resize
+    // cannot crop new pixels or require a new region for each drag step.
+    let capacity = |size: i32| size.saturating_add(1023) & !1023;
+    let right = capacity(rect.right);
+    let bottom = capacity(rect.bottom);
+    let clip = CaptionClip {
+        edge,
+        top,
+        left,
+        right,
+        bottom,
+    };
     // Windows owns the resize border above the WebView too. Keep the regular
     // left/right/bottom non-client frame, and restore the top resize hit area.
-    let edge = resize_edge(hwnd);
-    let region = CreateRectRgn(0, edge, rect.right, rect.bottom);
-    let caption = CreateRectRgn(
-        pixels(hwnd, CAPTION_CONTENT_WIDTH).min((rect.right - pixels(hwnd, BUTTON_WIDTH)).max(0)),
-        0,
-        rect.right,
-        top,
-    );
+    let region = CreateRectRgn(0, edge, right, bottom);
+    let caption = CreateRectRgn(left, 0, right, top);
     if !region.is_null() && !caption.is_null() && CombineRgn(region, region, caption, RGN_DIFF) != 0
     {
-        if let Some(bounds) = tooltip_state(hwnd).and_then(|state| state.borrow().bounds) {
+        if let Some(bounds) = bounds {
             let tip = tooltip_region(bounds, &rect);
             if !tip.is_null() {
                 // Reveal only the caption intersection, preserving resize borders.
@@ -378,6 +448,8 @@ unsafe fn refresh(hwnd: HWND) {
         // Ownership transfers only after a successful SetWindowRgn call.
         if SetWindowRgn(child, region, 1) == 0 {
             DeleteObject(region);
+        } else {
+            shared.borrow_mut().base_clip = bounds.is_none().then_some(clip);
         }
     } else if !region.is_null() {
         DeleteObject(region);
@@ -385,9 +457,6 @@ unsafe fn refresh(hwnd: HWND) {
     if !caption.is_null() {
         DeleteObject(caption);
     }
-    // Refresh exposed parent pixels after resize, activation and theme changes.
-    rect.bottom = top.min(rect.bottom);
-    InvalidateRect(hwnd, &rect, 1);
 }
 
 unsafe extern "system" fn procedure(
@@ -410,21 +479,21 @@ unsafe extern "system" fn procedure(
         }
     }
     if message == WM_ERASEBKGND || message == WM_PRINTCLIENT {
-        paint_backing(
-            hwnd,
-            wp as HDC,
-            crate::appearance::main_backdrop(hwnd) == Some(true),
-        );
+        let mut rect = RECT::default();
+        if message == WM_PRINTCLIENT || GetClipBox(wp as HDC, &mut rect) == 0 {
+            GetClientRect(hwnd, &mut rect);
+        }
+        paint_backing(hwnd, wp as HDC, rect, || {
+            crate::appearance::main_backdrop(hwnd) == Some(true)
+        });
         return 1;
     }
     if message == WM_PAINT {
         let mut paint = PAINTSTRUCT::default();
         let dc = BeginPaint(hwnd, &mut paint);
-        paint_backing(
-            hwnd,
-            dc,
-            crate::appearance::main_backdrop(hwnd) == Some(true),
-        );
+        paint_backing(hwnd, dc, paint.rcPaint, || {
+            crate::appearance::main_backdrop(hwnd) == Some(true)
+        });
         EndPaint(hwnd, &paint);
         return DefSubclassProc(hwnd, message, wp, lp);
     }
@@ -460,11 +529,14 @@ unsafe extern "system" fn procedure(
     if DwmDefWindowProc(hwnd, message, wp, lp, &mut result) != 0 {
         return result;
     }
+    if message == WM_MOVING {
+        // Accept the OS drag rectangle unchanged. Wry also notifies WebView2
+        // on WM_MOVE, when the parent has actually changed position.
+        return 1;
+    }
     if message == WM_NCHITTEST {
-        let mut point = screen_point(lp);
-        if let Some(hit) = caption_hit(hwnd, &point) {
-            return hit;
-        }
+        let screen = screen_point(lp);
+        let mut point = screen;
         let mut bounds = RECT::default();
         if ScreenToClient(hwnd, &mut point) != 0
             && GetClientRect(hwnd, &mut bounds) != 0
@@ -473,6 +545,10 @@ unsafe extern "system" fn procedure(
             && point.y >= 0
             && point.y < pixels(hwnd, CAPTION_HEIGHT).min(bounds.bottom)
         {
+            // Only the caption needs the synchronous accessibility fallback.
+            if let Some(hit) = caption_hit(hwnd, &screen) {
+                return hit;
+            }
             if point.y >= resize_edge(hwnd) {
                 if is_caption_drag_area(hwnd, point, bounds) {
                     return HTCAPTION as LRESULT;
@@ -498,18 +574,17 @@ unsafe extern "system" fn procedure(
         return DefSubclassProc(hwnd, message, wp, lp);
     }
     let result = DefSubclassProc(hwnd, message, wp, lp);
-    if cleared_tooltip
-        || matches!(
-            message,
-            WM_SIZE
-                | WM_DPICHANGED
-                | WM_DWMCOMPOSITIONCHANGED
-                | WM_THEMECHANGED
-                | WM_SHOWWINDOW
-                | WM_ACTIVATE
-        )
+    // The DWM margins belong to this HWND and survive hide/show and focus
+    // changes. Don't reconfigure composition during an OS transition.
+    let extend = matches!(
+        message,
+        WM_DPICHANGED | WM_DWMCOMPOSITIONCHANGED | WM_THEMECHANGED
+    );
+    let reveal = (message == WM_SHOWWINDOW && wp != 0)
+        || (message == WM_ACTIVATE && wp as u16 != WA_INACTIVE as u16);
+    if cleared_tooltip || extend || reveal || (message == WM_SIZE && wp != SIZE_MINIMIZED as usize)
     {
-        refresh(hwnd);
+        refresh(hwnd, extend);
     }
     result
 }
@@ -529,6 +604,7 @@ unsafe fn install_with_webview(hwnd: HWND, child: HWND) -> Result<(), String> {
     }
     let shared = retained_tooltip_state(child)?;
     shared.borrow_mut().bounds = None;
+    shared.borrow_mut().base_clip = None;
     let state = Box::into_raw(Box::new(shared));
     if SetWindowSubclass(hwnd, Some(procedure), SUBCLASS, state as usize) == 0 {
         drop(Box::from_raw(state));
@@ -554,7 +630,7 @@ unsafe fn install_with_webview(hwnd: HWND, child: HWND) -> Result<(), String> {
         drop(Box::from_raw(state));
         return Err(std::io::Error::last_os_error().to_string());
     }
-    refresh(hwnd);
+    refresh(hwnd, true);
     Ok(())
 }
 
@@ -609,6 +685,25 @@ mod tests {
             let child = hidden_window(parent.0);
             install_with_webview(parent.0, child.0).unwrap();
             let session = tooltip(parent.0, 0, 0, None).unwrap();
+            let mut proposed = RECT {
+                left: -240,
+                top: 80,
+                right: 560,
+                bottom: 680,
+            };
+            assert_eq!(
+                SendMessageW(
+                    parent.0,
+                    WM_MOVING,
+                    0,
+                    (&mut proposed as *mut RECT) as LPARAM
+                ),
+                1
+            );
+            assert_eq!(
+                (proposed.left, proposed.top, proposed.right, proposed.bottom),
+                (-240, 80, 560, 680)
+            );
             tooltip(parent.0, session, 10, None).unwrap();
             let shared = tooltip_state(parent.0).unwrap();
             let weak = Rc::downgrade(&shared);
@@ -687,6 +782,13 @@ mod tests {
                     viewport_width: 800.0,
                     viewport_height: 600.0,
                 };
+                let caption = (CAPTION_HEIGHT * scale) as i32;
+                assert!(overlaps_caption(&bounds, &viewport, caption));
+                let mut body = bounds;
+                body.top = CAPTION_HEIGHT;
+                assert!(!overlaps_caption(&body, &viewport, caption));
+                body.top -= 0.5;
+                assert!(overlaps_caption(&body, &viewport, caption));
                 let region = tooltip_region(bounds, &viewport);
                 assert!(!region.is_null());
                 assert_ne!(
@@ -916,7 +1018,12 @@ mod tests {
                     "Caption painting must not clear the working surface"
                 );
             }
-            paint_backing(hwnd, dc, true);
+            let strip = RECT {
+                bottom: super::pixels(hwnd, CAPTION_HEIGHT).min(height),
+                ..bounds
+            };
+            paint_backing(hwnd, dc, strip, || panic!("caption repaint queried DWM"));
+            paint_backing(hwnd, dc, bounds, || true);
             GdiFlush();
             assert!(
                 pixels.iter().all(|pixel| *pixel == 0),

@@ -48,23 +48,62 @@ impl Tracker {
         let Ok(mut areas) = self.areas.lock() else {
             return false;
         };
-        areas
-            .insert(label.to_owned(), area.clone())
-            .is_some_and(|previous| previous != area)
+        if areas.get(label) == Some(&area) {
+            return false;
+        }
+        areas.insert(label.to_owned(), area).is_some()
     }
 }
 
 // Same-DPI monitor moves do not produce ScaleFactorChanged. Refit only when
 // the work area changes, so ordinary dragging within a screen stays OS-owned.
 pub fn moved(window: &Window) {
-    let (Some(tracker), Ok(Some(monitor))) =
-        (window.try_state::<Tracker>(), window.current_monitor())
-    else {
+    let Some(tracker) = window.try_state::<Tracker>() else {
+        return;
+    };
+    #[cfg(windows)]
+    if same_work_area(window, &tracker) {
+        return;
+    }
+    let Ok(Some(monitor)) = window.current_monitor() else {
         return;
     };
     if tracker.changed(window.label(), WorkArea::from(&monitor)) {
         fit(window, false);
     }
+}
+
+// Avoid building a full monitor description on every pixel of a drag.
+// ScaleFactorChanged handles DPI changes independently of the work area.
+#[cfg(windows)]
+fn same_work_area(window: &Window, tracker: &Tracker) -> bool {
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    let Ok(hwnd) = window.hwnd() else {
+        return false;
+    };
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe {
+        let monitor = MonitorFromWindow(hwnd.0, MONITOR_DEFAULTTONEAREST);
+        if monitor.is_null() || GetMonitorInfoW(monitor, &mut info) == 0 {
+            return false;
+        }
+    }
+    let rect = info.rcWork;
+    tracker.areas.lock().is_ok_and(|areas| {
+        areas.get(window.label()).is_some_and(|area| {
+            area.position == PhysicalPosition::new(rect.left, rect.top)
+                && area.size
+                    == PhysicalSize::new(
+                        (rect.right - rect.left) as u32,
+                        (rect.bottom - rect.top) as u32,
+                    )
+        })
+    })
 }
 
 fn dimensions(

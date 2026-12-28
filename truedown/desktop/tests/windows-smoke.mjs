@@ -226,6 +226,7 @@ async function verifyAppearance(pages, scheme, forcedColors = "none", reducedTra
     assert.equal(state.clientTopInset, 0, `${kind} must extend the entire top edge for DWM caption painting`);
     assert.deepEqual(state.captionHits, [8, 9, 20], `${kind} must expose genuine minimize, maximize and close hit targets`);
     assert.equal(state.captionExcludedFromWebView, true, `${kind} WebView must not obscure native caption controls`);
+    assert.equal(state.webViewCoversContent, true, `${kind} WebView clip must reach both lower corners after resizing`);
     assert.equal(state.captionDragHit, 2, `${kind} title strip must expose HTCAPTION`);
     assert.equal(state.captionDragExcludedFromWebView, true, `${kind} WebView must leave native caption input open`);
     assert.equal(state.topResizeHit, 12, `${kind} must keep the top native resize edge`);
