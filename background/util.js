@@ -8,6 +8,51 @@ const MAX_POST_DOWNLOAD_TASKS = 5000;
 const MAX_LINK_CANDIDATES = 20000;
 const MAX_POST_FILE_CANDIDATES = 10000;
 
+// Only these host and path pairs can turn schemeless text into HTTPS links.
+const PROTON_HOST = /^(?:drive\.protonmail\.com|(?:drive\.)?proton\.me)$/;
+const MEGA_HOST = /^(?:www\.)?mega\.(?:nz|co\.nz)$/;
+const SHARE_ROUTES = [
+  [PROTON_HOST, /^\/urls\/[\w-]/i],
+  [MEGA_HOST, /^\/(?:(?:file|folder)\/[\w-]|#F?![\w-])/i],
+  [/^(?:drive|docs)\.google\.com$/, /^\/(?:(?:file|document|spreadsheets|presentation|forms|drawings)\/(?:u\/\d+\/)?d\/[\w-]|drive\/(?:u\/\d+\/)?folders\/[\w-]|(?:open|uc|folderview|embeddedfolderview)\?(?:[^#]*&)?id=[\w-])/i],
+  [/^drive\.usercontent\.google\.com$/, /^\/download\?(?:[^#]*&)?id=[\w-]/i],
+  [/^photos\.google\.com$/, /^\/share\/[\w-]/i],
+  [/^photos\.app\.goo\.gl$/, /^\/[\w-]{5,}/],
+  [/^(?:www\.)?dropbox\.com$/, /^\/(?:s|sh|scl\/(?:fi|fo))\/[\w-]/i],
+  [/^(?:www\.)?mediafire\.com$/, /^\/(?:(?:file|folder|download|view|file_premium)\/[\w-]|\?[a-z0-9]{10,20}$)/i],
+  [/^1drv\.ms$/, /^\/(?::[a-z]:|[a-z])\/[\w-]/i],
+  [/^onedrive\.live\.com$/, /^\/(?:redir|view\.aspx|download|embed)?\?(?:[^#]*&)?(?:id|cid|resid|authkey)=[^&#]/i],
+  [/^[\w-]+\.sharepoint\.com$/, /^\/:[a-z]:\/[a-z]\/[\w-]/i],
+  [/^(?:[\w-]+\.)?(?:app\.)?box\.com$/, /^\/s\/[\w-]/i],
+  [/^(?:www\.|share\.)?icloud\.com$/, /^\/(?:iclouddrive|photos|sharedalbum|numbers|pages|keynote)\/#?[\w-]/i],
+  [/^gofile\.io$/, /^\/(?:d\/[\w-]|\?c=[\w-])/i],
+  [/^pixeldrain\.(?:com|net)$/, /^\/(?:[uld]|api\/file)\/[\w-]/i],
+  [/^we\.tl$/, /^\/t-[\w-]/i],
+  [/^(?:www\.)?wetransfer\.com$/, /^\/downloads\/[\w-]/i],
+  [/^(?:(?:u|e)\.pcloud\.link|my\.pcloud\.com)$/, /^\/publink\/show\?code=[\w-]/i],
+  [/^(?:disk\.yandex\.(?:ru|com|com\.tr)|yadi\.sk)$/, /^\/[di]\/[\w-]/i],
+  [/^cloud\.mail\.ru$/, /^\/public\/[\w-]/i],
+  [/^(?:www\.)?sendspace\.com$/, /^\/file\/[\w-]/i],
+  [/^(?:files|litter)\.catbox\.moe$/, /^\/[\w-]+\.\w/],
+  [/^catbox\.moe$/, /^\/c\/[\w-]/i],
+  [/^krakenfiles\.com$/, /^\/view\/[\w-]/i],
+  [/^buzzheavier\.com$/, /^\/[a-z0-9]{12}(?:[/?#]|$)/i],
+  [/^(?:cdn\.discordapp\.com|media\.discordapp\.net)$/, /^\/attachments\/\d+\/\d+\/[^/?#]/i],
+  [/^(?:bit\.ly|tinyurl\.com|t\.co)$/, /^\/[\w-]{4,}(?:[?#]|\/?$)/],
+  [/^(?:pan|yun)\.baidu\.com$/, /^\/(?:s\/[\w-]|share\/(?:init|link)\?(?:[^#]*&)?(?:surl|shareid)=[\w-])/i],
+  [/^(?:pan\.quark\.cn|drive\.uc\.cn|pan\.xunlei\.com)$/, /^\/s\/[\w-]/i],
+  [/^(?:www\.)?(?:alipan|aliyundrive|123pan|123684|123865|123912|115|115cdn|terabox|teraboxapp|1024terabox|dubox|mypikpak)\.com$/, /^\/s\/[\w-]/i],
+  [/^cloud\.189\.cn$/, /^\/(?:t\/[\w-]|web\/share\?code=[\w-])/i],
+  [/^share\.weiyun\.com$/, /^\/[\w-]{5,}/],
+  [/^(?:[\w-]+\.)?lanzou(?:x|i|s|u|w|y|b|j|m|p|t)?\.com$/, /^\/(?:[ib][\w-]{5,}|s\/[\w-])/i],
+  [/^(?:caiyun|yun)\.139\.com$/, /^\/(?:m\/i\?[\w-]|shareweb\/#\/w\/i\/[\w-])/i],
+];
+
+function shareRoute(host) {
+  const domain = host?.toLowerCase();
+  return domain && SHARE_ROUTES.find(([pattern]) => pattern.test(domain))?.[1];
+}
+
 function utf8ByteLength(value) {
   const text = String(value);
   let bytes = 0;
@@ -63,15 +108,6 @@ function matchesAsciiIgnoreCase(source, start, expected) {
   return true;
 }
 
-function httpSchemeLengthAt(source, start) {
-  if (!matchesAsciiIgnoreCase(source, start, 'http')) return 0;
-  let cursor = start + 4;
-  if ((source.charCodeAt(cursor) | 32) === 115) cursor++;
-  return source[cursor] === ':' && source[cursor + 1] === '/' && source[cursor + 2] === '/'
-    ? cursor + 3 - start
-    : 0;
-}
-
 function encodedExternalLinkEntityAt(source, start) {
   if (source[start] !== '&') return 0;
   // Match the legacy replacement order: &amp; was decoded before the quote,
@@ -87,6 +123,7 @@ function encodedExternalLinkEntityAt(source, start) {
   if (matchesAsciiIgnoreCase(source, start + 1, '#x27;')) return (6 << 3) | 3;
   if (matchesAsciiIgnoreCase(source, start + 1, '#35;')) return (5 << 3) | 4;
   if (matchesAsciiIgnoreCase(source, start + 1, '#x23;')) return (6 << 3) | 4;
+  if (matchesAsciiIgnoreCase(source, start + 1, 'num;')) return (5 << 3) | 4;
   return 0;
 }
 
@@ -197,36 +234,42 @@ export const UTIL = {
     if (!content || typeof content !== 'string') return [];
     const seen = new Set();
     const result = [];
-    let cursor = 0;
+    // The last alternative retains arbitrary explicit HTTP(S) URLs, including IPv6.
+    const linkStart = /(?:(https?:\/\/)|(?<=^|[\s<>"'`(\[{;,，。；：！？、（）【】《》「」“”‘’\u200b])(\/\/)?)([a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){1,4})\/|https?:\/\//gi;
+    const adjacentStart = new RegExp(linkStart.source, 'iy');
+    const shareDelimiter = /[，。；：！？、（）【】《》「」“”‘’\u200b]/;
     let examined = 0;
-    while (cursor < content.length && result.length < MAX_EXTERNAL_LINKS
-        && examined < MAX_LINK_CANDIDATES) {
-      let schemeLength = 0;
-      let start = -1;
-      while (cursor < content.length) {
-        const sep = content.indexOf('://', cursor);
-        if (sep === -1) break;
-        if (sep - 5 >= cursor && (content.charCodeAt(sep - 1) | 32) === 115 && matchesAsciiIgnoreCase(content, sep - 5, 'http')) {
-          start = sep - 5;
-          schemeLength = 8;
-          break;
-        }
-        if (sep - 4 >= cursor && matchesAsciiIgnoreCase(content, sep - 4, 'http')) {
-          start = sep - 4;
-          schemeLength = 7;
-          break;
-        }
-        cursor = sep + 3;
-      }
-      if (!schemeLength) break;
+    while (result.length < MAX_EXTERNAL_LINKS && examined < MAX_LINK_CANDIDATES) {
+      const match = linkStart.exec(content);
+      if (!match) break;
+      const [matched, scheme, slashes, host] = match;
+      const start = match.index;
+      const implicit = host && !scheme;
+      const route = shareRoute(host);
+      if (implicit && !route) continue;
+      examined++;
+      const prefix = implicit ? (slashes ? 'https:' : 'https://') : '';
+      const inHref = route && /\bhref\s*=\s*["']$/i.test(content.slice(Math.max(0, start - 32), start));
 
-      let scan = start + schemeLength;
-      let decodedLength = schemeLength;
-      let significantLength = schemeLength;
+      let scan = linkStart.lastIndex;
+      let decodedLength = prefix.length + matched.length;
+      let significantLength = decodedLength;
       let significantRawEnd = scan;
       while (scan < content.length) {
         const char = content[scan];
         if (isExternalLinkDelimiter(char)) break;
+        if (route && !inHref) {
+          if (shareDelimiter.test(char)) break;
+          if (char === ',' || char === ';') {
+            adjacentStart.lastIndex = scan + 1;
+            const next = adjacentStart.exec(content);
+            if (next && (next[1] || !next[3] || shareRoute(next[3]))) break;
+          }
+        }
+        if (route && char === '&' && matchesAsciiIgnoreCase(content, scan, '&nbsp;')) {
+          scan += '&nbsp;'.length - 1;
+          break;
+        }
         const encoded = encodedExternalLinkEntityAt(content, scan);
         if (encoded) {
           const type = encoded & 7;
@@ -251,19 +294,21 @@ export const UTIL = {
         }
       }
 
-      examined++;
-      cursor = scan < content.length ? scan + 1 : scan;
+      linkStart.lastIndex = scan < content.length ? scan + 1 : scan;
       if (significantLength > MAX_URL_LENGTH) continue;
-      const urlStr = decodeExternalLinkCandidate(content, start, significantRawEnd);
+      const urlStr = prefix + decodeExternalLinkCandidate(content, start, significantRawEnd);
       try {
         const u = new URL(urlStr);
         if (u.protocol !== 'http:' && u.protocol !== 'https:') continue;
-        if (/^(?:www\.)?mega\.(?:nz|co\.nz)$/i.test(u.hostname) && !u.hash
-            && /^\/(?:file|folder)\/[^/]+%23/i.test(u.pathname)) {
+        const megaShare = MEGA_HOST.test(u.hostname)
+          && /^\/(?:(?:file|folder)\/[^/]+%23|%23F?![\w-])/i.test(u.pathname);
+        const encodedProtonShare = PROTON_HOST.test(u.hostname) && /^\/urls\/[\w-]+%23.+/i.test(u.pathname);
+        if (!u.hash && (megaShare || encodedProtonShare)) {
           const separator = u.pathname.toLowerCase().indexOf('%23');
           u.hash = u.pathname.slice(separator + 3);
           u.pathname = u.pathname.slice(0, separator);
         }
+        if (implicit && !route.test(u.pathname + u.search + u.hash)) continue;
         const normalizedUrl = u.toString();
         if (seen.has(normalizedUrl)) continue;
         seen.add(normalizedUrl);

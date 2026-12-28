@@ -4,6 +4,8 @@ Use this file with the [repository guide](../AGENTS.md) when changing the extens
 
 ## Background Contracts
 
+- External-link extraction in `background/util.js` accepts explicit HTTP(S) URLs. Supply HTTPS for bare and protocol-relative links only when both the host and the normalized share route match `SHARE_ROUTES`. Preserve fragment case and query data through filtering and TXT export. Repair encoded fragment separators only on MEGA and Proton Drive share paths. Keep extraction independent of the automatic resolver allowlist in `background/download.js`.
+
 - Cum.st uses the exact sender and API origin `https://cum.st` and only `https://cdn.cum.st` for media. Keep it outside `API.HOSTS` and the creator override. `background/cumst.js` maps creator routes to paginated JSON and normalizes original attachments. Page batches use the displayed creator's post links, and links-only exports read full detail captions.
 
 - Configuration saves, legacy secret migrations, and restore-default writes share one mutation queue so older reads cannot overwrite newer preferences or resurrect cleared credentials. TrueDown rule synchronization and Watch alarm replacement each serialize their external side effects and await completion. Import session IDs must never address reserved history-generation metadata.

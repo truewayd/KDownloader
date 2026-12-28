@@ -92,14 +92,15 @@ test('automatic cloud resolution keeps failures manual and forwards no site cred
   const accepted = 'https://drive.google.com/file/d/accepted/view';
   const failed = 'https://www.dropbox.com/s/id/failed.zip';
   const manual = 'https://mega.nz/file/no-key';
+  const proton = 'https://drive.proton.me/urls/Example#PrivateFragment';
   const calls = [];
   globalThis.__fetchImplementation = async (url, options) => {
     calls.push({ url, options });
     const { link } = JSON.parse(options.body);
     return new Response(JSON.stringify({ protocol: 'kdownloader.resolve', version: 1, link, accepted: link === accepted, module: 'google-drive', taskIds: link === accepted ? [1] : [] }));
   };
-  const result = await download.resolveExternalLinks([accepted, failed, manual, accepted]);
-  assert.deepEqual(result.externalLinks, [failed, manual]);
+  const result = await download.resolveExternalLinks([accepted, failed, manual, proton, accepted]);
+  assert.deepEqual(result.externalLinks, [failed, manual, proton]);
   assert.deepEqual(result.dispatchedExternalLinks, [accepted]);
   assert.equal(calls.length, 2);
   for (const call of calls) {
@@ -114,6 +115,24 @@ test('automatic cloud resolution keeps failures manual and forwards no site cred
   assert.deepEqual((await download.resolveExternalLinks([accepted])).externalLinks, [accepted]);
   assert.equal(calls.length, 2);
 });
+
+test('bare shares only reach the existing automatic resolver hosts', async () => {
+  globalThis.__backendConfig.autoResolve = true;
+  const util = (await import(utilUrl)).default;
+  const supported = ['drive.google.com/open?id=Id', 'dropbox.com/s/Id/file', 'mediafire.com/file/Abc1234567'];
+  const manual = ['pan.baidu.com/s/Id?pwd=0123', '1drv.ms/f/Id', 'we.tl/t-Id', 'gofile.io/d/Id', 'bit.ly/AbCd'];
+  const links = util.extractExternalLinks([...manual, ...supported].join(' '));
+  const calls = [];
+  globalThis.__fetchImplementation = async (_, options) => {
+    calls.push(JSON.parse(options.body).link);
+    return new Response('', { status: 503 });
+  };
+  const result = await download.resolveExternalLinks(links);
+  assert.equal(links.length, manual.length + supported.length);
+  assert.deepEqual(calls, supported.map(link => 'https://' + link));
+  assert.deepEqual(result.externalLinks, links);
+});
+
 test('MediaFire resolution keeps failures manual and forwards no site credentials', async () => {
   globalThis.__backendConfig = { enabled: true, autoResolve: true, backendType: 'abdm', protocol: 'http', host: '127.0.0.1', port: 15151, apiKey: 'k'.repeat(32) };
   const accepted = 'https://www.mediafire.com/file/j2tq12gr15jhq2r';

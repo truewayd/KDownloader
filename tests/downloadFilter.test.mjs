@@ -184,11 +184,128 @@ test('extracts all HTTP links without dropping query strings or MEGA keys', () =
   ]);
 });
 
-test('MEGA extraction retains modern and legacy keys and decodes only MEGA hash separators', () => {
+test('MEGA extraction retains modern and legacy keys and leaves unrelated paths intact', () => {
   assert.deepEqual(util.extractExternalLinks('https://mega.nz/file/id%23key https://mega.nz/folder/id&#35;key/file/child https://mega.nz/#!id!key https://mega.nz/#F!id!key https://example.test/file/id%23key'), [
     'https://mega.nz/file/id#key', 'https://mega.nz/folder/id#key/file/child', 'https://mega.nz/#!id!key', 'https://mega.nz/#F!id!key', 'https://example.test/file/id%23key',
   ]);
   assert.deepEqual(util.extractExternalLinks('https://user%23tag@mega.nz/file/id%23key?x=1'), ['https://user%23tag@mega.nz/file/id?x=1#key']);
+});
+
+test('Proton Drive shares retain fragments across posts, embeds, filtering and TXT export', () => {
+  const share = 'https://drive.proton.me/urls/EXAMPLE123';
+  const legacy = 'https://drive.protonmail.com/urls/OlderLink#CaseSensitive';
+  const links = util.extractPostExternalLinks({ post: {
+    content: '<a href="//drive.proton.me/urls/EXAMPLE123%23Ab_C-12">Download</a> ' +
+      '（DRIVE.PROTON.ME/urls/EXAMPLE123&#35;Ab_C-12），' +
+      'drive.protonmail.com/urls/OlderLink#CaseSensitive。' +
+      share + '?a=1&amp;b=2&#x23;OtherKey',
+    embed: { url: share + '#Ab_C-12' },
+  } });
+  assert.deepEqual(links, [share + '#Ab_C-12', legacy, share + '?a=1&b=2#OtherKey']);
+  assert.deepEqual(util.filterExternalLinks(links, { mode: 'blacklist', blacklist: ['proton.me'] }), [legacy]);
+  assert.equal(util.buildExternalLinksText(links), [...links].sort().join('\n') + '\n');
+});
+
+test('Proton share detection respects host and path boundaries and preserves query data', () => {
+  const share = 'https://drive.proton.me/urls/Example';
+  assert.deepEqual(util.extractExternalLinks([
+    'drive.proton.me/urls/Example#key', '//drive.proton.me/urls/Example%23key',
+    share + '%23key?x=%23value', 'proton.me/urls/Other#key',
+  ].join(' ')), [share + '#key', share + '?x=%23value#key', 'https://proton.me/urls/Other#key']);
+  assert.deepEqual(util.extractExternalLinks('地址：drive.proton.me/urls/Example&num;First&nbsp;' +
+    'drive.proton.me/urls/Example#Second。备注'), [share + '#First', share + '#Second']);
+  assert.deepEqual(util.extractExternalLinks([
+    'x.drive.proton.me/urls/Example#key', 'user@drive.proton.me/urls/Example#key',
+    'ftp://drive.proton.me/urls/Example#key', 'drive.proton.me/account', 'drive.proton.me/urls/',
+  ].join(' ')), []);
+  const unchanged = [
+    'https://drive.proton.me.example.org/urls/Example%23key',
+    'https://drive.proton.me/other/Example%23key', share + '?x=%23value',
+    share + '%23data#existing', 'https://example.org/drive.proton.me/urls/Example%23key',
+  ];
+  assert.deepEqual(util.extractExternalLinks(unchanged.join(' ')), unchanged);
+});
+
+test('common public shares work as bare text, protocol-relative anchors and complete URLs', () => {
+  const shares = [
+    'mega.nz/file/ID#Ab_-12', 'www.mega.co.nz/folder/ID#Key/file/Child',
+    'mega.nz/#!Id!Key', 'mega.nz/#F!Id!Key!child',
+    'drive.google.com/file/d/AbC/view?usp=sharing&resourcekey=0-xY',
+    'drive.google.com/drive/u/0/folders/AbC?usp=sharing',
+    'drive.google.com/open?id=X', 'drive.google.com/uc?export=download&id=ABC',
+    'docs.google.com/spreadsheets/d/EXAMPLE/edit#gid=42', 'docs.google.com/document/d/ABC/edit',
+    'drive.usercontent.google.com/download?id=AbC&export=download',
+    'photos.app.goo.gl/Example', 'photos.google.com/share/AF1?key=Example',
+    'www.dropbox.com/scl/fi/Key/File.zip?rlkey=XY&dl=0', 'dropbox.com/scl/fo/Id/Secret?rlkey=key',
+    'dropbox.com/sh/ID/Secret', 'dropbox.com/s/AbC/archive.zip',
+    'www.mediafire.com/file/AbCdE12345/file.zip/file', 'mediafire.com/folder/12345abcde/files',
+    'mediafire.com/?j2tq12gr15jhq2r',
+    '1drv.ms/f/s!Mixed_Case?e=abc', '1drv.ms/:u:/s/Example', 'onedrive.live.com/?cid=ABC&id=ABC%211',
+    'demo-my.sharepoint.com/:f:/g/personal/user/Key?e=123', 'app.box.com/s/AbC', 'team.app.box.com/s/ID',
+    'www.icloud.com/iclouddrive/0Example#File', 'share.icloud.com/photos/Example',
+    'gofile.io/d/Mixed123', 'pixeldrain.com/u/Id_1', 'pixeldrain.com/l/List#item=1',
+    'pixeldrain.net/d/Directory', 'we.tl/t-Mixed123', 'wetransfer.com/downloads/AbC/XYZ',
+    'u.pcloud.link/publink/show?code=ABC', 'disk.yandex.ru/d/Mixed', 'yadi.sk/i/XyZ',
+    'cloud.mail.ru/public/Example/Folder', 'sendspace.com/file/Example',
+    'cdn.discordapp.com/attachments/123/456/item.zip?ex=aa&is=bb&hm=cc',
+    'media.discordapp.net/attachments/123/456/photo.png?width=1280',
+    'bit.ly/AbCd123', 'tinyurl.com/My-short-link', 't.co/AbC123def4',
+    'files.catbox.moe/AbCd.zip', 'litter.catbox.moe/AbCd.zip', 'catbox.moe/c/Example',
+    'krakenfiles.com/view/AbC/file.html', 'buzzheavier.com/abcdefghijkl',
+    'www.terabox.com/s/Example', 'teraboxapp.com/s/Example', 'mypikpak.com/s/Example',
+    'pan.baidu.com/s/1Example?pwd=Ab12', 'yun.baidu.com/share/init?surl=ABC&pwd=0123',
+    'pan.quark.cn/s/ABC', 'drive.uc.cn/s/Example', 'www.alipan.com/s/Example/folder/XYZ',
+    'www.aliyundrive.com/s/Example', 'www.123pan.com/s/Example-XYZ', 'www.123865.com/s/Example',
+    'cloud.189.cn/t/abc123', 'cloud.189.cn/web/share?code=ABC', 'share.weiyun.com/AbC12',
+    'pan.xunlei.com/s/Example?pwd=XYZ#', '115.com/s/Example?password=AB12',
+    'example.lanzoux.com/iAbCd1234', 'caiyun.139.com/m/i?Example', 'yun.139.com/shareweb/#/w/i/Example',
+  ];
+  for (const share of shares) {
+    const expected = 'https://' + share;
+    const html = '<a href="//' + share.replaceAll('&', '&amp;') + '">Open</a>';
+    assert.deepEqual(util.extractExternalLinks('链接：' + share + '，提取码另附'), [expected], share);
+    assert.deepEqual(util.extractExternalLinks(html), [expected], html);
+    assert.deepEqual(util.extractExternalLinks(expected + '。' + share), [expected], expected);
+  }
+});
+
+test('unschemed links require recognized share hosts and routes', () => {
+  assert.deepEqual(util.extractExternalLinks([
+    'example.org/s/abc', 'user@drive.google.com/file/d/ID', 'ftp://mega.nz/file/ID#key',
+    'evil.dropbox.com/s/id', 'gofile.io.example.org/d/id', 'notmega.nz/file/ID#key',
+    'drive.google.com/drive/my-drive', 'drive.google.com/open?other=1', 'pan.baidu.com/s/',
+    'dropbox.com/account', 'mega.nz/login', 'mediafire.com/help', 'pixeldrain.com/u/',
+    'www.alipan.com/s/../login', 'pan.baidu.com@evil.test/s/id', 'example.org/drive.google.com/file/d/id',
+  ].join(' ')), []);
+  const generic = 'https://example.org/file/ID%23data?next=drive.google.com/file/d/ID';
+  assert.deepEqual(util.extractExternalLinks(generic), [generic]);
+  assert.deepEqual(util.extractExternalLinks('unrelated.example/path '.repeat(20001) + generic), [generic]);
+});
+
+test('share lists split at link boundaries while preserving filenames and query punctuation', () => {
+  const dropbox = 'https://www.dropbox.com/scl/fi/ID/照片（原图）.jpg?rlkey=AbC&dl=0';
+  const input = '<a href="' + dropbox.replace('&', '&amp;') + '">打开</a> ' +
+    'pan.baidu.com/s/Id?pwd=0123,mega.nz/file/Id#Key;https://gofile.io/d/ID ' +
+    'drive.google.com/file/d/Id/view?x=a,b;c';
+  assert.deepEqual(util.extractExternalLinks(input), [
+    new URL(dropbox).href, 'https://pan.baidu.com/s/Id?pwd=0123', 'https://mega.nz/file/Id#Key',
+    'https://gofile.io/d/ID', 'https://drive.google.com/file/d/Id/view?x=a,b;c',
+  ]);
+});
+
+test('mixed shares keep query escapes, distinct keys and MEGA legacy separators through export', () => {
+  const input = 'mega.nz/%23!Id!Key，mega.nz/%23F!Id!Key!child。mega.nz/folder/Id%23Key/file/Part' +
+    '\n[album](pixeldrain.com/l/Id#item=3)&nbsp;pan.baidu.com/s/1ID?pwd=aB12' +
+    '\nwww.dropbox.com/scl/fi/ID/Photo%23name.jpg?rlkey=AbC&amp;dl=0' +
+    '\nmega.nz/folder/Id#OtherKey';
+  const expected = [
+    'https://mega.nz/#!Id!Key', 'https://mega.nz/#F!Id!Key!child', 'https://mega.nz/folder/Id#Key/file/Part',
+    'https://pixeldrain.com/l/Id#item=3', 'https://pan.baidu.com/s/1ID?pwd=aB12',
+    'https://www.dropbox.com/scl/fi/ID/Photo%23name.jpg?rlkey=AbC&dl=0', 'https://mega.nz/folder/Id#OtherKey',
+  ];
+  const links = util.extractExternalLinks(input);
+  assert.deepEqual(links, expected);
+  assert.equal(util.buildExternalLinksText(links), [...expected].sort().join('\n') + '\n');
 });
 
 test('external-link scanning bounds candidate memory on a 16 MiB token', () => {
