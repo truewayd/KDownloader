@@ -68,7 +68,7 @@ pub fn preview_command_allowed(command: &str) -> bool {
 }
 
 impl Kind {
-    fn icon(self) -> tauri::Result<tauri::image::Image<'static>> {
+    pub(super) fn icon(self) -> tauri::Result<tauri::image::Image<'static>> {
         let bytes: &[u8] = match self {
             Self::Settings | Self::Logs | Self::About | Self::Engine => {
                 include_bytes!("../icons/window/settings.png")
@@ -312,24 +312,12 @@ async fn open_auxiliary_locked(
     kind: Kind,
     settings_route: Option<&str>,
 ) -> Result<(), String> {
+    #[cfg(windows)]
+    let existing = crate::window_shell::reopen(app, kind.label()).await?;
+    #[cfg(not(windows))]
     let existing = app.get_webview_window(kind.label());
-    #[cfg(windows)]
-    let recovered = crate::window_shell::recover(app, kind.label()).await?;
-    #[cfg(windows)]
-    let existing = recovered.clone().or(existing);
     let reused = existing.is_some();
     let window = if let Some(window) = existing {
-        #[cfg(windows)]
-        let window = if !state.suppress
-            && recovered.is_none()
-            && window.is_visible().ok() == Some(false)
-            && window.is_minimized().ok() == Some(false)
-            && window.is_maximized().ok() == Some(false)
-        {
-            crate::window_shell::renew(window, kind.icon().map_err(|e| e.to_string())?).await?
-        } else {
-            window
-        };
         window
     } else {
         let (width, height) = match kind {

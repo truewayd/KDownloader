@@ -89,44 +89,20 @@ fn show_main(app: &tauri::AppHandle) {
             return;
         }
         #[cfg(windows)]
-        let recovered = match window_shell::recover(&app, "main").await {
+        let existing = match window_shell::reopen(&app, "main").await {
             Ok(value) => value,
             Err(error) => {
                 eprintln!("Cannot restore main window: {error}");
                 return;
             }
         };
+        #[cfg(not(windows))]
         let existing = app.get_webview_window("main");
-        #[cfg(windows)]
-        let existing = recovered.clone().or(existing);
         if let Some(window) = existing {
             if let Err(error) = appearance::wait_ready(&window).await {
                 eprintln!("Cannot show main window: {error}");
                 return;
             }
-            #[cfg(windows)]
-            let window = if recovered.is_none()
-                && state.main_shown.load(Ordering::SeqCst)
-                && window.is_visible().ok() == Some(false)
-                && window.is_minimized().ok() == Some(false)
-                && window.is_maximized().ok() == Some(false)
-            {
-                let Some(icon) = full_resolution_icon().or_else(|| {
-                    app.default_window_icon()
-                        .map(|icon| icon.clone().to_owned())
-                }) else {
-                    return;
-                };
-                match window_shell::renew(window, icon).await {
-                    Ok(window) => window,
-                    Err(error) => {
-                        eprintln!("Cannot renew main window: {error}");
-                        return;
-                    }
-                }
-            } else {
-                window
-            };
             if app.state::<Arc<Core>>().closing.load(Ordering::SeqCst) {
                 return;
             }
@@ -532,6 +508,15 @@ fn main() {
         .build(context)
         .expect("initialize TrueDown desktop");
     application.run(move |app, event| {
+        #[cfg(windows)]
+        if let tauri::RunEvent::WindowEvent {
+            event: WindowEvent::Destroyed,
+            ..
+        } = &event
+        {
+            // Tauri has now released the window label for reuse.
+            app.state::<window_shell::Shells>().window_destroyed();
+        }
         if let tauri::RunEvent::ExitRequested { api, .. } = event {
             if !app.state::<lifecycle::Exit>().complete() {
                 api.prevent_exit();

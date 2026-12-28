@@ -117,12 +117,18 @@ try {
       const size = initial.clientSize;
       const closed = await record(initial.handle, `${kind}-${attempt}-close`, () => invoke(page, "close_auxiliary"));
       await until(() => !readWindows(true).find(window => window.handle === initial.handle)?.visible, 5000);
-      const result = await record(initial.handle, `${kind}-${attempt}`, open);
+      let prepared;
+      await until(() => {
+        prepared = readWindows(true).find(window => window.title === title && !window.visible && window.handle !== initial.handle);
+        return Boolean(prepared);
+      });
+      const result = await record(prepared.handle, `${kind}-${attempt}`, open);
       let state;
       try {
         await until(() => readWindows(true).some(window => window.title === title && window.visible));
         state = readWindows().find(window => window.title === title && window.visible);
       } catch (error) { console.log({ title, windows: readWindows() }); throw error; }
+      assert.equal(state.handle, prepared.handle, "show must reuse the shell prepared while hidden");
       assert.equal(state.backdropResult, initial.backdropResult);
       assert.equal(state.backdrop, initial.backdrop, "Recreated HWND must retain its DWM backdrop");
       assert.equal(state.dark, initial.dark, "Recreated HWND must retain its DWM caption theme");

@@ -22,6 +22,49 @@ pub mod memory {
     struct Hidden {
         since: Instant,
         lowered: bool,
+        prepared: bool,
+    }
+
+    pub fn prepared(app: &tauri::AppHandle, label: &str) -> bool {
+        app.state::<crate::windows::Windows>()
+            .memory
+            .0
+            .lock()
+            .unwrap()
+            .get(label)
+            .is_some_and(|state| state.prepared)
+    }
+
+    async fn prepare_shell(app: &tauri::AppHandle, label: &str, since: Instant) {
+        let windows = app.state::<crate::windows::Windows>();
+        // Foreground requests have priority over speculative window creation.
+        let Ok(_creation) = windows.creation.try_lock() else {
+            return;
+        };
+        if app
+            .state::<std::sync::Arc<crate::core::Core>>()
+            .closing
+            .load(std::sync::atomic::Ordering::SeqCst)
+            || !windows
+                .memory
+                .0
+                .lock()
+                .unwrap()
+                .get(label)
+                .is_some_and(|hidden| hidden.since == since)
+        {
+            return;
+        }
+        match crate::window_shell::prepare_hidden(app, label).await {
+            Ok(true) => {
+                let mut states = windows.memory.0.lock().unwrap();
+                if let Some(hidden) = states.get_mut(label).filter(|hidden| hidden.since == since) {
+                    hidden.prepared = true;
+                }
+            }
+            Ok(false) => {}
+            Err(error) => eprintln!("Cannot prepare hidden {label} window: {error}"),
+        }
     }
 
     fn set_active(view: tauri::webview::PlatformWebview, active: bool) {
@@ -45,9 +88,9 @@ pub mod memory {
     }
 
     pub fn hidden(app: &tauri::AppHandle, label: &str) {
-        let Some(window) = app.get_webview_window(label) else {
+        if app.get_webview_window(label).is_none() {
             return;
-        };
+        }
         let since = Instant::now();
         let targets = app.state::<crate::windows::Windows>();
         {
@@ -60,12 +103,27 @@ pub mod memory {
                 Hidden {
                     since,
                     lowered: false,
+                    prepared: false,
                 },
             );
         }
+        let app = app.clone();
+        let label = label.to_owned();
+        let prepare = !targets.suppress
+            && (label != "main" || targets.main_shown.load(std::sync::atomic::Ordering::SeqCst));
         tauri::async_runtime::spawn(async move {
+            if prepare {
+                // Leave the native close transition alone. Opening removes
+                // this hide generation, cancelling any pending preparation.
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                prepare_shell(&app, &label, since).await;
+            }
             // Brief tray visits should keep the current working set.
-            tokio::time::sleep(Duration::from_secs(8)).await;
+            tokio::time::sleep_until((since + Duration::from_secs(8)).into()).await;
+            // The WebView may now belong to a replacement HWND.
+            let Some(window) = app.get_webview_window(&label) else {
+                return;
+            };
             let owner = window.clone();
             let _ = window.with_webview(move |view| {
                 let targets = owner.state::<crate::windows::Windows>();
