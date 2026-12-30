@@ -66,8 +66,8 @@ test('separate quantities, fractional ETA, nested fragments and literal archive 
   assert.equal(api.t('加密归档 · 已显示 1 个条目', true), 'Encrypted archive · Showing 1 entry');
   assert.equal(api.t('relay 已运行；已配置 1 个任务、改写 0 个 HTTP(S) tracker、转发 3 次请求', true),
     'Relay running · 1 task configured · 0 HTTP(S) trackers rewritten · 3 requests forwarded');
-  assert.equal(api.t('将删除 MEGA 的独立更新包，并立即切换回内置基线。已有下载记录不会被删除。', true),
-    'Remove the MEGA update and switch to the bundled version now? Your download history will be kept.');
+  assert.equal(api.t('删除 MEGA 的更新包并切回内置版本吗？下载记录会保留。', true),
+    'Remove the MEGA update and switch to the bundled version? Your download history will be kept.');
   api.setLanguage('zh-CN');
   assert.equal(api.format(archive, name, 2, 1, 0), name + ' · 2 MiB · 1 个文件 · 0 个目录');
   assert.equal(api.format('{0} 项', 1), '1 项');

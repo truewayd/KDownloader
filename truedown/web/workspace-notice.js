@@ -228,6 +228,42 @@ function renderWorkspaceLimit() {
   button.setAttribute("aria-label", button.dataset.tooltip);
 }
 
+function transferCommand(download, owner) {
+  if (!download?.taskId || !["queued", "downloading", "paused"].includes(download.status)) return null;
+  const resume = download.status === "paused";
+  return {
+    owner, taskId: download.taskId, kind: resume ? "resume" : "pause",
+    label: resume ? "继续下载更新" : "暂停更新下载", icon: resume ? "play" : "pause",
+  };
+}
+
+async function changeUpdateTransfer({ owner, taskId, kind }) {
+  if (activeTaskActions.has(taskId) || taskBatchRunning) return;
+  const module = !["truedown", "next-engine"].includes(owner);
+  const key = module ? "module-update" : "engine";
+  setTaskActionBusy(taskId, true);
+  renderWorkspaceNotice();
+  try {
+    if (!await confirmUpdateTaskAction(kind)) return;
+    // A confirmation may outlive the original transfer, even with a filtered task list.
+    const latest = module
+      ? normalizeModuleUpdateState(await requestJSON("/modules/update"))
+      : normalizeSystemUpdateState(await requestJSON("/system/update"));
+    const current = transferCommand(latest.download, module ? latest.id : latest.busy);
+    if (systemUpdateDisposed || document.hidden || (module && !latest.running) || current?.owner !== owner ||
+        current.taskId !== taskId || current.kind !== kind || taskBatchRunning) return;
+    invalidateSettingRead(key);
+    await runTaskAction(kind, taskId, kind === "pause" ? "任务已暂停。" : "任务已继续。");
+  } catch (error) {
+    showToast(`操作失败：${error.message}`, "error");
+  } finally {
+    setTaskActionBusy(taskId, false);
+    invalidateSettingRead(key);
+    renderWorkspaceNotice();
+    scheduleSystemUpdateRefresh(true);
+  }
+}
+
 function renderWorkspaceNotice() {
   renderWorkspaceLimit();
   const host = document.getElementById("workspace-notice");
@@ -252,17 +288,10 @@ function renderWorkspaceNotice() {
       tooltip = title + " \u00b7 \u67e5\u770b\u8be6\u60c5";
       if (download && ["truedown", "next-engine"].includes(busy)) {
         const product = next ? "NEXT" : "TrueDown";
-        title = ({ queued: "\u7b49\u5f85\u4e0b\u8f7d", paused: "\u66f4\u65b0\u5df2\u6682\u505c", done: "\u6821\u9a8c\u66f4\u65b0", error: "\u4e0b\u8f7d\u5931\u8d25" })[download.status] || "\u4e0b\u8f7d\u66f4\u65b0";
-        tooltip = product + " \u00b7 " + title;
-        if (download.status !== "done") {
-          progress = download.totalLength > 0 ? Math.min(100, download.completedLength / download.totalLength * 100) : -1;
-          running = download.status === "downloading";
-          detail = progress >= 0 ? Math.floor(progress) + "%" : "";
-          const completed = download.completedLength ? taskBytes(download.completedLength) : "0 B";
-          tooltip += " \u00b7 " + (detail ? detail + " \u00b7 " : "") + completed;
-          if (download.totalLength > 0) tooltip += " / " + taskBytes(download.totalLength);
-          if (running && download.downloadSpeed > 0) tooltip += " \u00b7 " + taskBytes(download.downloadSpeed) + "/s";
-        }
+        const transfer = updateTransferInfo(download);
+        ({ title, detail, progress, running } = transfer);
+        tooltip = [product, title, transfer.text].filter(Boolean).join(" · ");
+        workspaceNoticeCommand = transferCommand(download, busy);
       }
     } else if (moduleUpdateState?.running) {
       workspaceNoticeTarget = "engine";
@@ -272,11 +301,11 @@ function renderWorkspaceNotice() {
       tooltip = title + "，查看详情";
       const moduleDownload = moduleUpdateState.download;
       if (moduleDownload) {
-        progress = moduleDownload.totalLength > 0 ? Math.min(100, moduleDownload.completedLength / moduleDownload.totalLength * 100) : -1;
-        running = moduleDownload.status === "downloading";
-        detail = progress >= 0 ? `${Math.floor(progress)}%` : "";
+        const transfer = updateTransferInfo(moduleDownload);
+        ({ progress, running, detail } = transfer);
         if (moduleDownload.status === "paused") title = `${name} 更新已暂停`;
-        tooltip = `${title} · ${taskBytes(moduleDownload.completedLength)}${moduleDownload.totalLength > 0 ? ` / ${taskBytes(moduleDownload.totalLength)}` : ""}`;
+        tooltip = [title, transfer.text].filter(Boolean).join(" · ");
+        workspaceNoticeCommand = transferCommand(moduleDownload, moduleUpdateState.id);
       }
     } else if (trueDown.restartRequired) {
       title = "\u91cd\u542f\u66f4\u65b0";
@@ -286,11 +315,11 @@ function renderWorkspaceNotice() {
       workspaceNoticeCommand = { kind: "restart", label: "重启并安装 TrueDown 更新", icon: "refresh" };
     } else if (trueDown.error || (error && !engine.error)) {
       title = "TrueDown 更新失败";
-      tooltip = trueDown.error || error;
+      tooltip = updateFailureMessage(trueDown.error || error);
       workspaceNoticeCommand = { kind: "truedown", label: "重试 TrueDown 更新", icon: "retry" };
     } else if (engine.error) {
       title = "NEXT 更新失败";
-      tooltip = engine.error;
+      tooltip = updateFailureMessage(engine.error);
       workspaceNoticeTarget = "engine";
       workspaceNoticeCommand = { kind: "next-engine", label: "重试 NEXT 更新", icon: "retry" };
     } else if (moduleUpdateState?.error) {
@@ -316,7 +345,9 @@ function renderWorkspaceNotice() {
   workspaceUpdateRound = !title ? "" : state?.busy || (moduleUpdateState?.running ? "module-" + moduleUpdateState.id :
     [title, state?.trueDown?.availableVersion, state?.trueDown?.pendingBuild].join(":"));
   renderWorkspaceSuggestions();
-  const pending = Boolean(workspaceNoticeCommand && (updateOperationsPending.has(workspaceNoticeCommand.kind) || restartingForUpdate || restartConfirmationPending));
+  const transfer = workspaceNoticeCommand?.taskId;
+  const pending = Boolean(workspaceNoticeCommand && (updateOperationsPending.has(workspaceNoticeCommand.kind) ||
+    (transfer && activeTaskActions.has(transfer)) || restartingForUpdate || restartConfirmationPending));
   const card = progress !== null || Boolean(state?.error);
   const display = JSON.stringify([title, detail, tooltip, icon, progress, running,
     workspaceNoticeCommand, pending, Boolean(state?.busy), restartingForUpdate, card]);
@@ -325,13 +356,14 @@ function renderWorkspaceNotice() {
   const button = document.getElementById("workspace-notice-action");
   const command = document.getElementById("workspace-notice-command");
   host.dataset.actionable = String(Boolean(workspaceNoticeCommand));
+  host.toggleAttribute("data-transfer-control", Boolean(transfer));
   if (!workspaceNoticeCommand && document.activeElement === command) button.focus({ preventScroll: true });
   command.hidden = !workspaceNoticeCommand;
   if (workspaceNoticeCommand) {
     command.dataset.tooltip = workspaceNoticeCommand.label;
     command.setAttribute("aria-label", workspaceNoticeCommand.label);
     command.querySelector("use").setAttribute("href", "/icons.svg#icon-" + workspaceNoticeCommand.icon);
-    command.disabled = pending || Boolean(state?.busy);
+    command.disabled = pending || (Boolean(state?.busy) && !transfer);
     KDComponents.setBusyState(command, pending, { manageDisabled: false });
   }
   document.getElementById("workspace-notice-title").textContent = title;
@@ -358,6 +390,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("workspace-notice-command")?.addEventListener("click", async () => {
     const command = workspaceNoticeCommand;
     if (!command) return;
+    if (command.taskId) { await changeUpdateTransfer(command); return; }
     if (command.kind === "restart") { await restartForTrueDownUpdate(); return; }
     if (["select-next", "select-stable"].includes(command.kind)) { await selectDownloadEngine(command.kind === "select-next" ? "next" : "stable"); return; }
     try {

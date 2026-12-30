@@ -14,6 +14,7 @@ let state = idle, fail = false, reads = 0, restarts = 0;
 let limit = 0, runtimeFail = false;
 let moduleState = { running: false, version: "0.2.0" };
 let nextResult = null;
+const transferActions = [];
 const retries = { truedown: 0, "next-engine": 0, mediafire: 0, mega: 0, dropbox: 0, "google-drive": 0 };
 let summary = {};
 const server = http.createServer(async (request, response) => {
@@ -41,6 +42,15 @@ const server = http.createServer(async (request, response) => {
     response.end(JSON.stringify(state)); return;
   }
   if (name === "/system/update/restart") { restarts++; response.end("{}"); return; }
+  if (name === "/tasks/batch") {
+    let body = "";
+    for await (const chunk of request) body += chunk;
+    const action = JSON.parse(body);
+    transferActions.push(action);
+    const transfer = state.busy ? state.download : moduleState.download;
+    transfer.status = action.action === "pause" ? "paused" : "downloading";
+    response.end(JSON.stringify({ succeeded: action.ids })); return;
+  }
   if (name === "/tasks") { response.end(JSON.stringify({ tasks: [], total: 0, summary })); return; }
   if (name === "/queue/resume") { response.end('{"succeeded":[1,2,3,4]}'); return; }
   if (name === "/settings/runtime") {
@@ -375,6 +385,26 @@ try {
     await page.locator(".sidebar-toggle").click();
     await page.locator("#workspace-notice-action").click();
     assert.equal(await page.evaluate(() => calls.filter(call => call.command === "open_auxiliary").at(-1).args.kind), "about");
+    const transferControl = page.locator("#workspace-notice-command");
+    const actionsBefore = transferActions.length;
+    await transferControl.click();
+    await page.waitForFunction(() => !activeTaskActions.size);
+    assert.equal(transferActions.length, actionsBefore, "canceling the pause leaves the filtered task alone");
+    await page.evaluate(() => { confirmUpdate = true; });
+    state.download.taskId = 92;
+    await page.evaluate(() => changeUpdateTransfer({ owner: "truedown", taskId: 91, kind: "pause" }));
+    assert.equal(transferActions.length, actionsBefore, "a stale confirmation cannot pause the replacement task");
+    await page.waitForFunction(() => workspaceNoticeCommand?.taskId === 92);
+    await transferControl.focus();
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => workspaceNoticeCommand?.kind === "resume");
+    assert.deepEqual(transferActions.at(-1), { action: "pause", ids: [92] });
+    await page.evaluate(() => Promise.all([changeUpdateTransfer(workspaceNoticeCommand), changeUpdateTransfer(workspaceNoticeCommand)]));
+    await page.waitForFunction(() => workspaceNoticeCommand?.kind === "pause");
+    assert.equal(transferActions.length, actionsBefore + 2, "duplicate resumes coalesce");
+    assert.deepEqual(transferActions.at(-1), { action: "resume", ids: [92] });
+    assert.equal(await page.locator("#task-search").inputValue(), "unrelated file");
+    await page.evaluate(() => { confirmUpdate = false; });
     for (const status of ["paused", "queued", "done"]) {
       state = { ...state, download: { ...state.download, status } };
       await page.evaluate(() => scheduleSystemUpdateRefresh(true));
@@ -445,6 +475,7 @@ try {
         moduleState = { id: "mega", running: true, phase: "downloading", download: { taskId: 42, status: "downloading", completedLength: 1024, totalLength: 4096, downloadSpeed: 1024 } };
         await page.evaluate(() => scheduleSystemUpdateRefresh(true));
         await page.waitForFunction(() => document.getElementById("workspace-notice-progress").getAttribute("aria-valuenow") === "25");
+        assert.equal(await page.evaluate(() => workspaceNoticeCommand.taskId), 42);
         await page.screenshot({ path: path.join(screenshots, `${colorScheme}-mega-progress.png`) });
       }
     }
@@ -485,7 +516,8 @@ try {
     assert.equal(await page.evaluate(() => calls.filter(call => call.command === "open_auxiliary").at(-1).args.kind), "engine");
     state = { ...idle, error: "Checksum mismatch" };
     await page.evaluate(() => scheduleSystemUpdateRefresh(true));
-    await page.waitForFunction(() => document.getElementById("workspace-notice-action").dataset.tooltip === "Checksum mismatch");
+    await page.waitForFunction(() => document.getElementById("workspace-notice-action").dataset.tooltip === "请重新下载更新包。");
+    assert.equal(await page.evaluate(() => systemUpdateState.trueDown.error), "Checksum mismatch", "literal diagnostics remain available in Settings");
     state = idle;
     await page.evaluate(() => scheduleSystemUpdateRefresh(true));
     await page.waitForFunction(() => workspaceNoticeTarget === "tasks" && document.getElementById("workspace-notice").hidden);

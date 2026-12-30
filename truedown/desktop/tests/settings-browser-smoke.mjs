@@ -564,6 +564,28 @@ try {
         assert.equal(await page.locator("#check-truedown-update-btn").isVisible(), true);
         assert.equal(await page.locator("#auto-update-truedown").getAttribute("role"), "switch");
         assert.equal(await page.locator("#auto-update-truedown").isChecked(), true);
+        await page.evaluate(() => {
+          stopSystemUpdateRefresh();
+          systemUpdateState.busy = "truedown";
+          systemUpdateState.download = { status: "downloading", taskId: 52, completedLength: 4194304, totalLength: 10485760, downloadSpeed: 1048576 };
+          renderSystemUpdateState();
+        });
+        const meter = page.locator("#truedown-update-card .update-transfer");
+        assert.equal(await meter.locator("progress").getAttribute("value"), "40");
+        assert.match(await meter.textContent(), /40%.*4\.0\u00a0MiB.*10\.0\u00a0MiB.*1\.0\u00a0MiB\/s/);
+        assert.equal(await meter.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+        await page.screenshot({ path: path.join(screenshots, `${name}-update-active.png`), animations: "disabled" });
+        await page.evaluate(() => {
+          systemUpdateState.download.status = "paused";
+          systemUpdateState.download.totalLength = 0;
+          renderSystemUpdateState();
+        });
+        assert.equal(await meter.locator("progress").getAttribute("value"), null);
+        assert.doesNotMatch(await meter.textContent(), /%|\/s/);
+        assert.equal(await page.locator("#truedown-update-status").textContent(), "更新已暂停");
+        await page.evaluate(() => { systemUpdateState.download.status = "done"; renderSystemUpdateState(); });
+        assert.equal(await meter.isVisible(), false);
+        await page.evaluate(async () => { await loadSystemUpdateState(); scheduleSystemUpdateRefresh(); });
         const renderedProjects = await page.locator("#open-source-projects > li").evaluateAll(entries => entries.map(entry => ({
           name: entry.querySelector("a").textContent.trim(),
           url: entry.querySelector("a").getAttribute("href"),
@@ -657,11 +679,25 @@ try {
     await page.locator(".settings-search-result").filter({ hasText: "About" }).first().click();
     await page.waitForFunction(() => currentSettingsPage === "about" && document.querySelector(".settings-search-highlight"));
     await page.evaluate(() => {
-      systemUpdateState.trueDown.error = "Fixture check failed";
+      stopSystemUpdateRefresh();
+      systemUpdateState.trueDown.error = "Fixture check failed <b>下载中</b>";
       renderSystemUpdateState();
     });
-    assert.match(await page.locator("#truedown-update-status").textContent(), /Fixture check failed/);
-    assert.doesNotMatch(await page.locator("#truedown-update-status").textContent(), /latest release/i);
+    const updateDetails = page.locator("#truedown-update-card .update-diagnostics");
+    assert.equal(await page.locator("#truedown-update-status").textContent(), "Update failed. Try again.");
+    assert.equal(await page.locator("#check-truedown-update-btn").textContent(), "Retry update");
+    assert.equal(await updateDetails.locator("pre").isVisible(), false);
+    await updateDetails.locator("summary").click();
+    assert.equal(await updateDetails.locator("pre").textContent(), "Fixture check failed <b>下载中</b>");
+    assert.equal(await updateDetails.locator("b").count(), 0);
+    await page.evaluate(() => {
+      systemUpdateState.busy = "next-engine";
+      systemUpdateState.download = { status: "downloading", taskId: 52, completedLength: 512, totalLength: 1024, downloadSpeed: 0 };
+      renderSystemUpdateState();
+    });
+    assert.equal(await page.locator("#engine-update-card progress").getAttribute("value"), "50");
+    assert.equal(await updateDetails.locator("pre").isVisible(), true, "other progress preserves expanded error details");
+    await page.evaluate(async () => { await loadSystemUpdateState(); scheduleSystemUpdateRefresh(); });
     for (const category of ['general', 'files', 'application', 'engine', 'experimental']) {
       await openSettingsCategory(category);
       const clipped = await page.locator('.settings-content .kd-button, .settings-content .field > label, .settings-nav-link span').evaluateAll(nodes => nodes.filter(node => {

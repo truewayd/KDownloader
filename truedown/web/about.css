@@ -6,7 +6,6 @@
 .about-version-info dt { color: var(--kd-muted); }
 .about-version-info dd { font-variant-numeric: tabular-nums; }
 #about-status:empty { display: none; }
-.settings-about > .update-card { padding: 0; border: 0; background: transparent; }
 .about-open-source { display: grid; gap: 16px; min-width: 0; }
 .open-source-projects { display: grid; gap: 24px; margin: 0; padding: 0; list-style: none; }
 .open-source-project { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px 20px; min-width: 0; }

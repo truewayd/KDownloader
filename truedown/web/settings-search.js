@@ -12,7 +12,7 @@
     const target = label.matches("legend") ? label.closest("fieldset") : label.closest(".setting-toggle, .field, .settings-section-heading") || label;
     if (!panel || targets.has(target)) continue;
     const copy = (label.matches(".update-card-heading") ? label.querySelector("strong") || label : label).cloneNode(true);
-    copy.querySelectorAll("input, select, textarea, button, .hint, p").forEach(node => node.remove());
+    copy.querySelectorAll("input, select, textarea, button, .hint, p, small").forEach(node => node.remove());
     const title = copy.textContent.replace(/\s+/g, " ").trim();
     if (!title) continue;
     targets.add(target);

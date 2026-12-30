@@ -216,7 +216,10 @@
 .workspace-notice[data-actionable="true"] .sidebar-action { padding-inline: 8px 4px; gap: 6px; }
 .workspace-notice[data-actionable="true"] .notice-copy { white-space: normal; }
 .sidebar-collapsed .workspace-notice[data-actionable="true"] { justify-content: center; }
-.sidebar-collapsed .workspace-notice[data-actionable="true"] .sidebar-action { display: none; }
+.sidebar-collapsed .workspace-notice[data-actionable="true"]:not([data-transfer-control]) .sidebar-action { display: none; }
+.sidebar-collapsed .workspace-notice[data-transfer-control] .sidebar-action { padding: 0; }
+.workspace-notice[data-transfer-control] .notice-copy { gap: 4px; }
+.workspace-notice[data-transfer-control] .notice-copy small { min-width: 0; }
 #workspace-limit-action { min-width: 0; width: 100%; text-align: left; color: var(--kd-icon); }
 .sidebar-collapsed #workspace-traffic-action, .sidebar-collapsed #workspace-limit-action { padding-inline: 0; }
 #workspace-limit-label { min-width: 0; text-wrap: balance; overflow-wrap: anywhere; }
@@ -422,8 +425,21 @@
 .settings-content .kd-button { height: auto; white-space: normal; line-height: 1.4; }
 .settings-category-header h2 { min-width: 0; overflow-wrap: anywhere; }
 .settings-content .setting-toggle { padding: 12px 0; gap: 16px; align-items: center; border: 0; background: transparent; }
-.setting-toggle > .kd-switch, .inline-update-toggle > .kd-switch { order: 1; margin-left: auto; }
-.setting-toggle > span, .inline-update-toggle > span { flex: 1; }
+.setting-toggle > .kd-switch { order: 1; margin-left: auto; }
+.setting-toggle > span { flex: 1; }
+.settings-content .update-card > .setting-toggle {
+  grid-column: 1 / -1; padding: 12px 0 0; border-top: 1px solid var(--kd-border); border-radius: 0;
+}
+.update-transfer { display: grid; gap: 6px; min-width: 0; color: var(--kd-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.update-transfer .task-progress { margin: 0; min-width: 0; }
+.update-transfer span { overflow-wrap: anywhere; text-wrap: balance; }
+.update-diagnostics { min-width: 0; font-size: 12px; }
+.update-diagnostics > summary { width: fit-content; cursor: pointer; font-size: 12px; padding-inline: 8px; }
+.update-diagnostics pre { margin: 8px 0 0; max-height: 8em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 var(--kd-mono); }
+@container settings (min-width: 540px) {
+  #truedown-update-card { grid-template-columns: minmax(0, 1fr) auto; }
+  #truedown-update-card .update-card-actions { align-self: start; }
+}
 .settings-content .setting-toggle span { gap: 5px; min-width: 0; }
 .settings-content .setting-toggle strong { font-weight: 500; line-height: 18px; }
 .settings-content .setting-toggle small { line-height: 1.6; }

@@ -21,9 +21,9 @@ td-file-name { display: block; overflow: hidden; white-space: nowrap; font-varia
 }
 progress::-webkit-progress-value { background: var(--kd-accent); border-radius: 3px; }
 progress::-moz-progress-bar { background: var(--kd-accent); border-radius: 3px; }
-tr[data-status="paused"] .task-progress { accent-color: var(--kd-warning); }
-tr[data-status="paused"] progress::-webkit-progress-value { background: var(--kd-warning); }
-tr[data-status="paused"] progress::-moz-progress-bar { background: var(--kd-warning); }
+:is(tr, .update-transfer)[data-status="paused"] .task-progress { accent-color: var(--kd-warning); }
+:is(tr, .update-transfer)[data-status="paused"] progress::-webkit-progress-value { background: var(--kd-warning); }
+:is(tr, .update-transfer)[data-status="paused"] progress::-moz-progress-bar { background: var(--kd-warning); }
 .task-detail-page { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; }
 [data-native-window="task-details"] .sidebar,
 [data-native-window="task-details"] .topbar { display: none; }

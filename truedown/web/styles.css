@@ -1223,7 +1223,8 @@ h2 {
 
 .update-card {
   display: grid;
-  gap: 16px;
+  gap: 12px 16px;
+  grid-template-columns: minmax(0, 1fr);
   border: 0;
   padding: 0;
   background: transparent;
@@ -1260,6 +1261,7 @@ h2 {
   color: var(--kd-muted);
   font-size: 12px;
   line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .update-card-copy .update-warning {
@@ -1295,23 +1297,6 @@ h2 {
   border-radius: var(--kd-control-radius);
 }
 
-
-.inline-update-toggle {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  gap: 7px;
-  color: var(--kd-text);
-  font-size: 11px;
-  cursor: pointer;
-}
-
-.inline-update-toggle input {
-  width: 16px;
-  height: 16px;
-  margin: 0;
-  accent-color: var(--kd-accent);
-}
 
 .update-card-actions {
   display: flex;

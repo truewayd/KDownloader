@@ -226,24 +226,22 @@
             <dl class="storage-locations about-version-info" aria-label="版本信息"><dt>程序版本</dt><dd class="kd-selectable" id="about-version">正在读取…</dd><dt>构建编号</dt><dd class="kd-selectable" id="about-build">正在读取…</dd><dt>下载内核</dt><dd class="kd-selectable" id="about-engine">正在读取…</dd><dt>服务连接</dt><dd class="kd-selectable" id="about-connection">正在读取…</dd></dl>
           </div>
           <p class="hint" id="about-status" role="status"></p>
-<article class="update-card">
-                <div class="update-card-copy">
-                  <div class="update-card-heading">
-                    <strong>程序更新</strong>
-                    <span id="truedown-update-version">正在读取版本…</span>
-                  </div>
-                  <p id="truedown-update-status" aria-live="polite">正在读取更新状态…</p>
-                  <label class="inline-update-toggle" for="auto-update-truedown">
-                    <input id="auto-update-truedown" type="checkbox" role="switch" class="kd-switch">
-                    <span>自动更新</span>
-                  </label>
-                  <small>空闲时安装，启动失败自动回滚。</small>
-                </div>
-                <div class="update-card-actions">
-                  <button class="kd-button secondary compact" id="check-truedown-update-btn" type="button">检查更新</button>
-                  <button class="kd-button primary compact" id="restart-truedown-update-btn" type="button" hidden>重启并更新</button>
-                </div>
-              </article>
+          <article class="update-card" id="truedown-update-card">
+            <div class="update-card-copy">
+              <div class="update-card-heading"><strong>程序更新</strong><span id="truedown-update-version"></span></div>
+              <p id="truedown-update-status" role="status">正在读取更新状态…</p>
+              <div class="update-transfer" hidden><progress class="task-progress" max="100" aria-label="更新下载进度"></progress><span></span></div>
+              <details class="disclosure update-diagnostics" hidden><summary>错误详情<svg class="icon disclosure-chevron" aria-hidden="true" focusable="false"><use href="/icons.svg#icon-chevron-down"></use></svg></summary><pre class="kd-selectable"></pre></details>
+            </div>
+            <div class="update-card-actions">
+              <button class="kd-button secondary compact" id="check-truedown-update-btn" type="button">检查更新</button>
+              <button class="kd-button primary compact" id="restart-truedown-update-btn" type="button" hidden>重启并更新</button>
+            </div>
+            <label class="setting-toggle" for="auto-update-truedown">
+              <input id="auto-update-truedown" type="checkbox" role="switch" class="kd-switch">
+              <span><strong>自动更新</strong><small>每 12 小时检查一次，队列空闲时自动安装。</small></span>
+            </label>
+          </article>
           <section class="about-open-source" aria-labelledby="open-source-title">
             <div class="settings-section-heading"><h3 id="open-source-title">开源项目与参考</h3><p class="hint">感谢以下项目。运行依赖、协议与行为参考的具体用途见各项说明。</p></div>
             <ul id="open-source-projects" class="open-source-projects" role="list"></ul>
@@ -306,7 +304,7 @@
             </fieldset>
             <fieldset class="settings-group">
               <legend>新任务默认值</legend>
-              <p class="hint">仅用于新任务，已有任务保持不变。</p>
+              <p class="hint">新建任务时会自动应用这些设置。</p>
               <div class="form-grid">
               <div class="field settings-row">
                 <label for="cfg-conns">连接数</label>
@@ -331,11 +329,11 @@
 <section data-settings-page="general" hidden class="settings-section" aria-labelledby="settings-network-title">
             <div class="settings-section-heading">
               <h3 id="settings-network-title">网络与重试</h3>
-              <p>仅用于新任务。</p>
+              <p>设置代理和新任务的重试方式。</p>
             </div>
             <fieldset class="settings-group">
               <legend>代理连接</legend>
-              <p class="hint">用于下载及 Dropbox、Google Drive 链接解析；本机服务保持直连。</p>
+              <p class="hint">下载、网盘链接解析和更新都使用此代理。本机服务直连。</p>
               <div class="form-grid">
               <div class="field settings-row field-span-2">
                 <label for="cfg-proxy-mode">代理</label>
@@ -371,7 +369,7 @@
                   <input id="cfg-use-head" type="checkbox" role="switch" class="kd-switch">
                   <span><strong>用 HEAD 获取文件大小</strong><small>普通 HTTP(S) 下载和 Telegraph 媒体启动时，在后台尝试获取未知的文件大小。默认关闭。</small></span>
                 </label>
-                <p class="hint" data-kd-notice="warning" data-kd-notice-title="请求凭据">仅在下载来源要求时填写。默认请求头会被新任务继承，请确认其中的凭据适用于下载来源。</p>
+                <p class="hint" data-kd-notice="warning" data-kd-notice-title="请求凭据">新任务会沿用这些请求头。请确认凭据适用于所有下载来源。</p>
                 <div class="form-grid">
                 <div class="field settings-row">
                   <label for="cfg-user-agent">User-Agent</label>
@@ -443,12 +441,12 @@
               <div class="field">
                 <label for="cfg-folder">保存位置</label>
                 <div class="directory-field"><input class="kd-input" id="cfg-folder" type="text" placeholder="留空使用默认下载目录" aria-describedby="cfg-folder-help"><button class="kd-icon-button native-folder-picker" type="button" data-directory-input="cfg-folder" data-tooltip="选择默认保存目录" aria-label="选择默认保存目录"><svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#icon-folder-open"></use></svg></button></div>
-                <p class="hint" id="cfg-folder-help">新任务按下方文件分组存入子目录；留空使用默认下载目录。修改后不会移动已有文件。</p>
+                <p class="hint" id="cfg-folder-help">留空使用默认下载目录。新任务按文件分组保存，已有文件保留在原位置。</p>
               </div>
             </fieldset>
             <fieldset class="settings-group">
               <legend>文件写入与校验</legend>
-              <p class="hint">仅用于新任务，已有任务保持不变。</p>
+              <p class="hint">新建任务时会自动应用这些设置。</p>
             <div class="form-grid">
               <div class="field settings-row field-span-2">
                 <label for="cfg-allocation">文件预分配</label>
@@ -464,7 +462,7 @@
             <div class="toggle-grid">
               <label class="setting-toggle" for="cfg-check-integrity">
                 <input id="cfg-check-integrity" type="checkbox" role="switch" class="kd-switch">
-                <span><strong>校验文件</strong><small>仅在下载来源提供校验信息时有效。</small></span>
+                <span><strong>校验文件</strong><small>下载完成后，用来源提供的校验信息核对文件。</small></span>
               </label>
               <label class="setting-toggle" for="cfg-remote-time">
                 <input id="cfg-remote-time" type="checkbox" role="switch" class="kd-switch">
@@ -476,7 +474,7 @@
         <section class="settings-section" data-settings-page="files" data-settings-independent hidden aria-labelledby="file-groups-title">
           <div class="settings-section-heading">
             <h3 id="file-groups-title">文件分组</h3>
-            <p class="hint">按后缀存入子目录，支持 .tar.gz，优先匹配较长后缀，其余归入“其他”。编辑自动保存，不移动已有文件；恢复默认不影响分组。</p>
+            <p class="hint">按最长后缀匹配分组，例如 .tar.gz 优先于 .gz。其余文件归入“其他”。分组自动保存，恢复默认设置时保留。</p>
           </div>
           <div class="group-editor-actions"><button class="kd-button secondary" id="file-group-add" type="button"><svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#icon-folder-plus"></use></svg>新增分组</button></div>
           <div id="file-groups-editor"></div>
@@ -488,14 +486,15 @@
             </div>
             <div class="update-list">
 
-              <article class="update-card" data-settings-independent>
+              <article class="update-card" id="engine-update-card" data-settings-independent>
                 <div class="update-card-copy">
                   <div class="update-card-heading">
                     <strong>aria2 下载内核</strong>
                     <span id="engine-version">正在读取版本…</span>
                   </div>
-                  <p id="engine-update-status" aria-live="polite">正在读取内核状态…</p>
-                  <label class="inline-update-toggle" for="auto-update-next"><input id="auto-update-next" type="checkbox" role="switch" class="kd-switch"><span>自动更新 NEXT</span></label><small>跟随 TrueDown 推荐版本，空闲时切换。</small>
+                  <p id="engine-update-status" role="status">正在读取内核状态…</p>
+                  <div class="update-transfer" hidden><progress class="task-progress" max="100" aria-label="更新下载进度"></progress><span></span></div>
+                  <details class="disclosure update-diagnostics" hidden><summary>错误详情<svg class="icon disclosure-chevron" aria-hidden="true" focusable="false"><use href="/icons.svg#icon-chevron-down"></use></svg></summary><pre class="kd-selectable"></pre></details>
                 </div>
                 <div class="update-card-actions">
                   <button class="kd-button secondary compact" id="select-stable-engine-btn" type="button">使用稳定内核</button>
@@ -503,6 +502,10 @@
                   <button class="kd-button secondary compact" id="install-next-engine-btn" type="button">手动安装 NEXT</button>
                   <button class="kd-button secondary compact" id="rollback-next-engine-btn" type="button" hidden><svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#icon-undo"></use></svg><span>回退 NEXT</span></button>
                 </div>
+                <label class="setting-toggle" for="auto-update-next">
+                  <input id="auto-update-next" type="checkbox" role="switch" class="kd-switch">
+                  <span><strong>自动更新 NEXT</strong><small>跟随 TrueDown 推荐版本，空闲时切换。</small></span>
+                </label>
               </article>
             </div>
           </section>
@@ -593,7 +596,7 @@
                 <div class="field">
                   <label for="cfg-extra">额外 aria2 参数</label>
                   <textarea class="kd-input" id="cfg-extra" rows="4" placeholder="--min-split-size=1M"></textarea>
-                  <p class="hint">仅用于新任务。每行一个 --名称=值，如 --min-split-size=1M；留空不添加。仅接受允许的任务参数，不支持进程、RPC 或本地文件选项。</p>
+                  <p class="hint">为新任务添加下载参数，每行一个 --名称=值，例如 --min-split-size=1M。进程、RPC 和本地文件选项由 TrueDown 管理。</p>
                 </div>
               </fieldset>
             </details>

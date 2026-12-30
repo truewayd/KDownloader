@@ -21,7 +21,10 @@ function scheduleSystemUpdateRefresh(immediate = false) {
   systemUpdateTimer = setTimeout(async () => {
     try {
       if (!updatePreferenceSaving && epoch === routeEpoch) {
-        await Promise.all([loadSystemUpdateState(), refreshModuleUpdateState(), sidebar ? refreshWorkspaceLimit() : Promise.resolve()]);
+        const reads = [loadSystemUpdateState()];
+        if (sidebar || currentSettingsPage === "engine" || moduleUpdatePending) reads.push(refreshModuleUpdateState());
+        if (sidebar) reads.push(refreshWorkspaceLimit());
+        await Promise.all(reads);
       }
     }
     catch {
@@ -60,7 +63,12 @@ async function readSettingSnapshot(key, url, apply) {
   const revision = invalidateSettingRead(key);
   const promise = (async () => {
     try {
-      const value = await requestJSON(url);
+      let value;
+      try { value = await requestJSON(url); }
+      catch (error) {
+        if (settingReadVersions.get(key) === revision) throw error;
+        return;
+      }
       if (settingReadVersions.get(key) !== revision) return;
       apply(value);
       settingSnapshotsKnown.add(key);
@@ -598,6 +606,7 @@ function renderQueueCapacity() {
 document.getElementById("queue-capacity").closest("fieldset").addEventListener("input", renderQueueCapacity);
 window.addEventListener("truedown:language-changed", () => {
   if (currentSettingsPage === "general" && els.cfgTaskConcurrency) renderQueueCapacity();
+  if (systemUpdateState) renderSystemUpdateState();
 });
 
 function renderDownloadSettings(settings = downloadSettings, rules = downloadRules, runtime = runtimeSettings, page = "") {
@@ -1203,7 +1212,7 @@ async function resetModuleUpdate(id) {
 	const module = resolverModules.find((candidate) => candidate.id === id);
 	const confirmed = await confirmAction({
 		title: "恢复内置组件基线",
-		message: `将删除 ${module?.name || id} 的独立更新包，并立即切换回内置基线。已有下载记录不会被删除。`,
+		message: `删除 ${module?.name || id} 的更新包并切回内置版本吗？下载记录会保留。`,
 		confirmLabel: "恢复基线",
 		danger: true,
 	});
@@ -1231,6 +1240,7 @@ function replaceResolverModule(value) {
 let moduleUpdatePending = false;
 let moduleUpdateNotifyPending = false;
 function renderModuleUpdateStatus() {
+  if (nativeWindowRole === "main") return;
   const update = moduleUpdateState;
   for (const id of ["mega", "dropbox", "google-drive", "mediafire"]) {
     const name = ({ mediafire: "MediaFire", mega: "MEGA", dropbox: "Dropbox", "google-drive": "Google Drive" })[id];
@@ -1252,16 +1262,36 @@ function renderModuleUpdateStatus() {
   }
 }
 
+function normalizeUpdateDownload(value) {
+  if (!value || typeof value !== "object") return null;
+  const amount = number => boundedInt(number, 0, Number.MAX_SAFE_INTEGER, 0);
+  return {
+    taskId: amount(value.taskId), status: stringValue(value.status),
+    completedLength: amount(value.completedLength), totalLength: amount(value.totalLength),
+    downloadSpeed: amount(value.downloadSpeed),
+  };
+}
+
+function updateTransferInfo(download) {
+  if (!download) return null;
+  const { status, totalLength, completedLength, downloadSpeed } = download;
+  const running = status === "downloading";
+  const title = ({ queued: "等待下载", paused: "更新已暂停", done: "校验更新", error: "下载失败" })[status] || "下载更新";
+  if (status === "done" || status === "error") return { title, running, progress: null, detail: "", text: "" };
+  const progress = totalLength > 0 ? Math.min(100, completedLength / totalLength * 100) : -1;
+  const detail = progress < 0 ? "" : Math.floor(progress) + "%";
+  const size = taskDownloadedBytes(completedLength) + (totalLength > 0 ? " / " + taskBytes(totalLength) : "");
+  const speed = running && downloadSpeed > 0 ? taskBytes(downloadSpeed) + "/s" : "";
+  return { title, running, progress, detail, text: [detail, size, speed].filter(Boolean).join(" · ") };
+}
+
 function normalizeModuleUpdateState(value) {
   const source = value && typeof value === "object" ? value : {};
   const download = source.download && typeof source.download === "object" ? source.download : null;
   return { id: ["mega", "dropbox", "google-drive", "mediafire"].includes(source.id) ? source.id : "", running: source.running === true,
     phase: ["checking", "downloading", "installing"].includes(source.phase) ? source.phase : "",
     version: stringValue(source.version), error: stringValue(source.error),
-    download: download ? { status: stringValue(download.status),
-      completedLength: boundedInt(download.completedLength, 0, Number.MAX_SAFE_INTEGER, 0),
-      totalLength: boundedInt(download.totalLength, 0, Number.MAX_SAFE_INTEGER, 0),
-      downloadSpeed: boundedInt(download.downloadSpeed, 0, Number.MAX_SAFE_INTEGER, 0) } : null };
+    download: normalizeUpdateDownload(download) };
 }
 
 async function refreshModuleUpdateState() {
@@ -1280,7 +1310,7 @@ async function refreshModuleUpdateState() {
         showToast(update.error ? `${name} 模块更新失败，已保留原版本。` : `${name} 模块已就绪：v${update.version}`, update.error ? "error" : "announcement");
         moduleUpdateNotifyPending = false;
       }
-      if (!unchanged || currentPage === "settings") {
+      if (!unchanged) {
         renderModuleUpdateStatus();
         renderWorkspaceNotice();
       }
@@ -1343,12 +1373,7 @@ function normalizeSystemUpdateState(value) {
   return {
     busy: stringValue(source.busy),
     error: stringValue(source.error),
-    download: source.download && typeof source.download === "object" ? {
-      status: stringValue(source.download.status),
-      completedLength: boundedInt(source.download.completedLength, 0, Number.MAX_SAFE_INTEGER, 0),
-      totalLength: boundedInt(source.download.totalLength, 0, Number.MAX_SAFE_INTEGER, 0),
-      downloadSpeed: boundedInt(source.download.downloadSpeed, 0, Number.MAX_SAFE_INTEGER, 0),
-    } : null,
+    download: normalizeUpdateDownload(source.download),
     trueDown: {
       error: stringValue(trueDown.error) || (!engine.error ? stringValue(source.error) : ""),
       version: stringValue(trueDown.version) || "unknown",
@@ -1357,6 +1382,7 @@ function normalizeSystemUpdateState(value) {
       supported: trueDown.supported === true,
       autoUpdate: trueDown.autoUpdate === true,
       updateAvailable: trueDown.updateAvailable === true,
+      availableBuild: boundedInt(trueDown.availableBuild, 0, Number.MAX_SAFE_INTEGER, 0),
       availableVersion: stringValue(trueDown.availableVersion),
       pendingVersion: stringValue(trueDown.pendingVersion),
       pendingBuild: boundedInt(trueDown.pendingBuild, 0, Number.MAX_SAFE_INTEGER, 0),
@@ -1383,30 +1409,70 @@ function normalizeSystemUpdateState(value) {
   };
 }
 
+function updateFailureMessage(error) {
+  if (/rolled back|restored the complete previous version/i.test(error)) return "已恢复上一版本，可手动重试。";
+  if (/needs a new download|size or SHA-256|checksum|failed its SHA/i.test(error)) return "请重新下载更新包。";
+  if (/interrupted|canceled|was removed/i.test(error)) return "更新已中断，可重新开始。";
+  if (/HTTP (429|403)/.test(error)) return "更新服务暂时限制了请求，请稍后重试。";
+  if (/timeout|deadline exceeded|check .*release|connection|HTTP 5\d\d/i.test(error)) return "连接更新服务失败，请检查网络或代理后重试。";
+  return "更新失败，请重试。";
+}
+
+function renderUpdateCard(id, status, message, download, error) {
+  const card = document.getElementById(id);
+  const transfer = card.querySelector(".update-transfer");
+  const info = updateTransferInfo(download);
+  const label = TrueDownI18n.t(info?.title || message, true);
+  if (status.textContent !== label) status.textContent = label;
+  status.classList.toggle("update-warning", Boolean(error));
+  transfer.hidden = !info?.text;
+  if (!transfer.hidden) {
+    const bar = transfer.querySelector("progress");
+    transfer.dataset.status = download.status;
+    if (info.progress < 0) bar.removeAttribute("value");
+    else bar.value = info.progress;
+    const stats = transfer.querySelector("span");
+    const text = info.text.replace(/(\d) (?=[KMGTPE]?i?B\b)/g, "$1\u00a0");
+    if (stats.textContent !== text) stats.textContent = text;
+  }
+  const details = card.querySelector("details");
+  const raw = details.querySelector("pre");
+  if (raw.textContent !== error) {
+    details.open = false;
+    raw.textContent = error;
+  }
+  details.hidden = !error;
+}
+
 function renderSystemUpdateState() {
   if (!systemUpdateState) return;
   renderWorkspaceNotice();
-  const { trueDown, engine, busy } = systemUpdateState;
+  if (nativeWindowRole === "main") return;
+  const { trueDown, engine, busy, download } = systemUpdateState;
   document.getElementById("about-engine").textContent = `${engine.active === "next" ? "Aria2 Next" : "aria2"} ${engine.activeVersion}`.trimEnd();
-  els.truedownUpdateVersion.textContent = trueDown.build > 0
-    ? `${trueDown.productVersion || trueDown.version} · build ${trueDown.build}` : `${trueDown.productVersion || trueDown.version} · 开发构建`;
+  const targetBuild = trueDown.pendingBuild || trueDown.availableBuild;
+  els.truedownUpdateVersion.textContent = targetBuild ? "Build " + targetBuild : "";
   let trueDownStatus = trueDown.supported
-    ? (trueDown.error ? "TrueDown 更新失败。" : trueDown.lastCheckedAt ? "当前已是最新发布版本。" : "尚未检查更新。")
+    ? (trueDown.lastCheckedAt ? "当前已是最新版本。" : "尚未检查更新。")
     : "自动更新适用于 Windows 正式桌面安装包。";
   if (trueDown.restartRequired) {
-    trueDownStatus = `已验证并暂存 ${trueDown.pendingVersion || `build ${trueDown.pendingBuild}`}。${trueDown.autoUpdate ? "等待任务空闲后自动重启更新。" : "自动更新已关闭，可手动重启更新。"}`;
+    trueDownStatus = trueDown.autoUpdate ? "更新已就绪，队列空闲时自动重启。" : "更新已就绪，重启后生效。";
+  } else if (trueDown.error) {
+    trueDownStatus = updateFailureMessage(trueDown.error);
   } else if (trueDown.updateAvailable) {
-    trueDownStatus = `发现 ${trueDown.availableVersion || "新版本"}。`;
-  } else if (trueDown.lastCheckedAt) {
+    trueDownStatus = "有新版本可用。";
+  } else if (trueDown.supported && trueDown.lastCheckedAt) {
     trueDownStatus += ` 上次检查：${formatUpdateTime(trueDown.lastCheckedAt)}。`;
   }
-  if (busy === "truedown") trueDownStatus = "正在检查并验证 TrueDown 更新，更新包下载进度可在任务列表查看…";
+  if (busy === "truedown") trueDownStatus = "正在检查更新…";
   if (busy === "program-update") trueDownStatus = "正在重启更新";
-  if (trueDown.error && !busy) trueDownStatus += ` 最近一次更新操作：${trueDown.error}`;
-  els.truedownUpdateStatus.textContent = trueDownStatus;
+  renderUpdateCard("truedown-update-card", els.truedownUpdateStatus, trueDownStatus,
+    busy === "truedown" ? download : null, busy === "truedown" ? "" : trueDown.error);
   els.autoUpdateTruedown.checked = trueDown.autoUpdate;
   els.autoUpdateTruedown.disabled = !trueDown.supported || Boolean(busy);
-  els.checkTruedownUpdateBtn.disabled = !trueDown.supported || Boolean(busy) || trueDown.restartRequired;
+  els.checkTruedownUpdateBtn.hidden = trueDown.restartRequired;
+  els.checkTruedownUpdateBtn.textContent = trueDown.error ? "重试更新" : "检查更新";
+  els.checkTruedownUpdateBtn.disabled = !trueDown.supported || Boolean(busy);
   KDComponents.setBusyState(els.checkTruedownUpdateBtn, busy === "truedown", { manageDisabled: false });
   els.restartTruedownUpdateBtn.hidden = !trueDown.restartRequired;
   els.restartTruedownUpdateBtn.disabled = Boolean(busy) || restartingForUpdate || restartConfirmationPending;
@@ -1415,27 +1481,26 @@ function renderSystemUpdateState() {
   const activeLabel = engine.active === "next" ? "Aria2 Next" : "内置稳定版 aria2";
   renderBitTorrentIdentity({ engine: engine.active, engineVersion: engine.activeVersion });
   els.engineVersion.textContent = `${activeLabel}${engine.activeVersion ? ` v${engine.activeVersion}` : ""}`;
-  let engineStatus = engine.active === "next"
-    ? `当前使用 NEXT v${engine.activeVersion || engine.nextInstalledVersion || "unknown"}。`
-    : `当前使用随包提供的稳定内核${engine.stableVersion ? ` v${engine.stableVersion}` : ""}。`;
+  let engineStatus = "";
   if (engine.restartRequired) {
     const selected = engine.preference === "next"
       ? `NEXT v${engine.nextInstalledVersion || "unknown"}` : "内置稳定内核";
     engineStatus += ` 已准备 ${selected}。${engine.autoUpdate ? "队列空闲后自动切换。" : "可手动选择内核以应用更新。"}`;
   } else if (engine.nextInstalled) {
-    engineStatus += ` 已安装 NEXT v${engine.nextInstalledVersion}。${engine.autoUpdate ? "跟随 TrueDown 推荐版本更新。" : "自动更新已关闭。"}`;
+    if (engine.active !== "next") engineStatus = `已安装 NEXT v${engine.nextInstalledVersion}。`;
   } else {
     engineStatus += " 尚未安装 NEXT。";
   }
-  if (engine.nextRecommendedVersion) engineStatus += ` 本次 TrueDown 推荐 v${engine.nextRecommendedVersion}。`;
+  if (engine.nextRecommendedVersion) engineStatus += ` TrueDown 推荐 v${engine.nextRecommendedVersion}。`;
   if (engine.nextBlockedVersion) engineStatus += ` 已暂停自动安装 v${engine.nextBlockedVersion}，可手动恢复推荐版本。`;
-  if (engine.error) engineStatus += ` 最近一次内核操作：${engine.error}`;
-  if (busy === "next-engine") engineStatus = "正在下载、校验并安装 NEXT，下载进度可在任务列表查看…";
+  if (engine.error) engineStatus = updateFailureMessage(engine.error);
+  if (busy === "next-engine") engineStatus = "正在检查更新…";
   if (busy === "engine-switch") engineStatus = "正在保存任务状态并切换下载内核…";
   if (busy === "engine-recovery") engineStatus = "下载内核意外退出，正在自动恢复任务…";
   if (busy === "engine-reload") engineStatus = "内核自动恢复失败，正在重载 TrueDown…";
-  els.engineUpdateStatus.textContent = engineStatus;
-  els.installNextEngineBtn.textContent = engine.nextInstalled ? "使用推荐 NEXT" : "安装推荐 NEXT";
+  renderUpdateCard("engine-update-card", els.engineUpdateStatus, engineStatus.trim(),
+    busy === "next-engine" ? download : null, busy === "next-engine" ? "" : engine.error);
+  els.installNextEngineBtn.textContent = engine.error ? "重试更新" : engine.nextInstalled ? "使用推荐 NEXT" : "安装推荐 NEXT";
   els.installNextEngineBtn.disabled = Boolean(busy) || !engine.autoUpdateSupported;
   const nextToggle = document.getElementById("auto-update-next");
   nextToggle.checked = engine.autoUpdate;
@@ -1484,15 +1549,11 @@ async function saveAutoUpdatePreference(control, key, name) {
 
 async function checkTrueDownUpdate() {
   setUpdateButtonBusy(els.checkTruedownUpdateBtn, true);
-  showToast("正在检查更新，发现新版本后会加入下载任务列表。", "info");
   invalidateSettingRead("engine");
   try {
     systemUpdateState = normalizeSystemUpdateState(await requestUpdateOperation("truedown"));
     renderSystemUpdateState();
-    if (systemUpdateState.busy === "truedown") {
-      showToast("更新检查已开始，更新包进度可在任务列表查看。", "info");
-      return;
-    }
+    if (systemUpdateState.busy === "truedown") return;
     const { trueDown } = systemUpdateState;
     if (trueDown.error) showToast(`检查 TrueDown 更新失败：${trueDown.error}`, "error");
     else if (trueDown.restartRequired) showToast(trueDown.autoUpdate ? "新版本已验证，任务空闲时自动重启更新。" : "新版本已验证，可手动重启更新。");
@@ -1524,8 +1585,8 @@ async function restartForTrueDownUpdate() {
       const confirmed = await confirmAction({
         title: "重启并更新 TrueDown",
         message: unsavedSettings
-          ? "当前窗口有未保存的设置，重启会丢弃这些修改。未结束的任务和模块更新仍受保护，不会被强制中断。"
-          : "当前有未结束的任务或模块更新。只有排队、下载中、暂停任务和模块更新结束后才能重启，不会强制中断工作。新版本启动失败会自动回滚。",
+          ? "重启会丢弃本窗口尚未保存的设置。现在检查队列并重启吗？"
+          : "请先完成排队、下载中或暂停的任务以及模块更新。现在重新检查队列并重启吗？",
         confirmLabel: "检查并重启",
       });
       if (!confirmed) return;
@@ -1549,7 +1610,7 @@ async function installNextEngine() {
   const action = systemUpdateState?.engine.nextInstalled ? "更新" : "安装";
   const confirmed = await confirmAction({
     title: `手动${action} Aria2 Next`,
-    message: `安装本次 TrueDown 验证过的推荐内核${systemUpdateState?.engine.nextRecommendedVersion ? ` v${systemUpdateState.engine.nextRecommendedVersion}` : ""}。下载任务可暂停或继续，安装前核对发布校验和与版本。如果已选择 NEXT，将保存任务状态并切换；上一版本会保留供回退使用。`,
+    message: `安装推荐的 Aria2 Next${systemUpdateState?.engine.nextRecommendedVersion ? ` v${systemUpdateState.engine.nextRecommendedVersion}` : ""}。正在使用 NEXT 时，TrueDown 会保存任务进度并切换到新版本。`,
     confirmLabel: `手动${action}`,
   });
   if (!confirmed) return;
@@ -1558,10 +1619,7 @@ async function installNextEngine() {
   try {
     systemUpdateState = normalizeSystemUpdateState(await requestUpdateOperation("next-engine"));
     renderSystemUpdateState();
-    if (systemUpdateState.busy === "next-engine") {
-      showToast("NEXT 下载已安排，可在任务列表查看进度、暂停或继续。", "info");
-      return;
-    }
+    if (systemUpdateState.busy === "next-engine") return;
     if (systemUpdateState.busy === "engine-switch") {
       showToast("Aria2 Next 已验证，正在热切换下载内核…", "info");
       systemUpdateState = await waitForEngineTransition();
@@ -1635,7 +1693,7 @@ function setUpdateButtonBusy(button, busy) {
 
 function formatUpdateTime(value) {
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString("zh-CN", { hour12: false });
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(TrueDownI18n.language, { dateStyle: "medium", timeStyle: "short" });
 }
 
 async function loadAuthSettings() {

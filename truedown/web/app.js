@@ -843,9 +843,9 @@ async function onTaskAction(event) {
 
 async function confirmUpdateTaskAction(action) {
   const options = {
-    pause: { title: "暂停更新下载", message: "此任务用于更新 TrueDown 或下载内核。暂停后，更新会等待；继续此任务可恢复下载。", confirmLabel: "暂停更新" },
-    remove: { title: "移除更新下载", message: "移除此任务会中断尚在下载的更新，并删除未完成文件。需要时请从设置重新发起更新；已完成并验证的更新不会因此撤销。", confirmLabel: "移除更新", danger: true },
-    requeue: { title: "重新下载更新文件", message: "旧更新任务的临时下载地址可能已经失效，重试此任务也不会重新触发安装。建议从设置重新发起更新。", confirmLabel: "仍然重试", kind: "warning" },
+    pause: { title: "暂停更新下载", message: "暂停后，可从侧栏或任务列表继续下载。", confirmLabel: "暂停更新" },
+    remove: { title: "移除更新下载", message: "将移除任务并删除未完成的更新文件。已就绪的版本会保留。", confirmLabel: "移除更新", danger: true },
+    requeue: { title: "重新下载更新文件", message: "此操作仅重试原文件。要安装最新版本，请在设置中检查更新。", confirmLabel: "重试下载", kind: "warning" },
   }[action];
   return !options || await confirmAction(options);
 }
@@ -949,7 +949,7 @@ async function runSelectedAction(action, label, requiresConfirmation = false) {
   if (includesUpdate && action === "pause" && !await confirmUpdateTaskAction(action)) return;
   if (requiresConfirmation && !await confirmAction({
     title: `移除 ${ids.length} 个任务`,
-    message: "已完成文件会保留；活动任务会停止，并删除未完成文件。此操作无法撤销。" + (includesUpdate ? "所选任务包含更新下载：未完成的更新会中断，需要时请从设置重新发起；已验证的更新不会因此撤销。" : ""),
+    message: "将停止所选任务，删除未完成的文件并保留已完成的文件。" + (includesUpdate ? "已就绪的更新会保留，可在设置中重新下载中断的更新。" : ""),
     confirmLabel: "批量移除",
     danger: true,
   })) return;
