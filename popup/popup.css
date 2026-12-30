@@ -156,7 +156,7 @@ body {
 .search-form .kd-select {
   padding-left: 10px;
   padding-right: 24px;
-  background-position: calc(100% - 13px) 50%, calc(100% - 8px) 50%;
+  background-position: right 5px center;
 }
 
 .align-right {

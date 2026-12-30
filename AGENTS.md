@@ -44,11 +44,15 @@ When both sides advance, replay local additions and pull from the verified check
 
 Keep Relay upload guards and the returned page in one D1 transaction. Pin paged reads to the first observed tip. Share sync status reads and localized actions between the popup and settings, and preserve the popup's 360px width.
 
+Generate the shared select indicator through `truedown/tools/generate-icons.mjs`. Keep the system control visible in forced colors.
+
 ## TrueDown Runtime
 
 Read the [TrueDown agent contract](docs/truedown-agent-contract.md) before changing TrueDown runtime, desktop, release behavior, or shared extension integration. It contains the existing runtime, packaging and platform requirements.
 
 Verify Windows update recovery with `node tests/windows-update.mjs --build` in `truedown/desktop`. The hosted release job also runs the newly built installer and its schema-3 manifest through the updater before uploading artifacts.
+
+Scope automatic restart retries to the verified stage. Keep explicit checks and restarts available during the wait and surface manual recovery for previously rolled-back builds.
 
 ## Build And Release
 - `manifest.json` is the single source for KDownloader's three-component `MAJOR.MINOR.PATCH` product version. Bump it deliberately for user-visible releases: major for incompatible changes, minor for backward-compatible features, and patch for backward-compatible fixes. Do not duplicate the product version in `package.json` or another source file.

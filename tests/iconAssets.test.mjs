@@ -32,6 +32,18 @@ test("extension and desktop icon consumers resolve the same licensed SVG shapes"
   }
 });
 
+test("native selects share a visible chevron and use system controls in high contrast", async () => {
+  const chevron = await read("shared/select-chevron.svg");
+  assert.equal(chevron.replace(/\r\n/g, "\n"), (await read("truedown/web/select-chevron.svg")).replace(/\r\n/g, "\n"));
+  assert.ok(chevron.includes(symbols(await read("truedown/web/icons.svg")).get("chevron-down")));
+  for (const file of ["shared/ui.css", "truedown/web/styles.css"]) {
+    const css = await read(file);
+    assert.match(css, /\.kd-select\s*\{[^}]*appearance:\s*none;[^}]*background-image:\s*url\("\/?select-chevron\.svg"\)/);
+    assert.match(css, /@media \(forced-colors: active\)\s*\{[^@]*?\.kd-select\s*\{[^}]*appearance:\s*auto;[^}]*background-image:\s*none;/);
+    assert.doesNotMatch(css, /select\.kd-select[^{]*\{[^}]*\bbackground\s*:/);
+  }
+});
+
 test("icon generation dependencies and notices identify the exact pinned source", async () => {
   const manifest = JSON.parse(await read("truedown/tools/icon-sources.json"));
   const pkg = JSON.parse(await read("truedown/desktop/package.json"));
