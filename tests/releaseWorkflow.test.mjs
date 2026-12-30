@@ -374,6 +374,9 @@ test("TrueDown Windows distribution includes an installer and keeps updater comp
   assert.match(build, /tauri bundle --bundles nsis --target \$target/);
   assert.match(build, /Remove-TreeSafely -Root \$metadata.target_directory -Path \$installerOutput/);
   assert.match(workflow, /test-windows-installer\.ps1/);
+  const updater = workflow.indexOf("Verify release installer through the Windows updater");
+  assert.ok(updater > workflow.indexOf("Create update manifest") && updater < workflow.indexOf("Upload build artifact"));
+  assert.match(workflow, /TRUEDOWN_TEST_RELEASE_UPDATE: "1"\s+run: go test \.\/internal\/systemupdate -run '\^TestWindowsReleaseInstallerUpdate\$' -count=1/);
   assert.match(workflow, /Copy-Item -LiteralPath "truedown\/dist\/TrueDown-build-\$env:BUILD_NUMBER-windows-amd64-setup\.exe" -Destination \./);
   assert.match(workflow, /release-assets\/\*/);
   assert.doesNotMatch(workflow, /installer-bridge\.json|\$bridge\.build/);

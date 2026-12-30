@@ -8,12 +8,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -379,38 +382,74 @@ func TestTrueDownUpdateStagesCompleteVerifiedNativeBundle(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("packaged self-updates are Windows-only")
 	}
-	root := t.TempDir()
+	archive, nativeFiles := makeInstallerFixture(t, 2)
+	manifest := updateManifest{SchemaVersion: 3, Product: "TrueDown", Repository: "truewayd/KDownloader", Version: "truedown-build-12", Build: 12,
+		ProtocolVersion: 1, Platform: "windows-" + runtime.GOARCH, Files: nativeFiles}
+	manifest.Asset.Name = installerAssetName(12)
+	manifest.Asset.Size = int64(len(archive))
+	manifest.Asset.SHA256 = sha256Hex(archive)
+	manifestData, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkInstallerStaging(t, 12, manifestData, archive)
+}
+
+func TestWindowsReleaseInstallerUpdate(t *testing.T) {
+	if os.Getenv("TRUEDOWN_TEST_RELEASE_UPDATE") != "1" {
+		t.Skip("runs after creating the Windows release manifest")
+	}
+	if runtime.GOOS != "windows" || os.Getenv("GITHUB_ACTIONS") != "true" || os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" {
+		t.Fatal("installer acceptance requires a disposable GitHub-hosted Windows runner")
+	}
+	root := os.Getenv("GITHUB_WORKSPACE")
+	build, err := strconv.ParseInt(os.Getenv("BUILD_NUMBER"), 10, 64)
+	if err != nil || build < 2 || !filepath.IsAbs(root) {
+		t.Fatal("expected a numbered release in the runner workspace")
+	}
+	manifest, err := os.ReadFile(filepath.Join(root, fmt.Sprintf("truedown-installer-update-%d.json", build)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, err := os.ReadFile(filepath.Join(root, installerAssetName(build)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkInstallerStaging(t, build, manifest, archive)
+}
+
+func checkInstallerStaging(t *testing.T, build int64, manifestData, archive []byte) {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), "Profile with spaces")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
 	stablePath := filepath.Join(root, "aria2c.exe")
 	if err := os.WriteFile(stablePath, []byte("stable"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	archive, nativeFiles := makeInstallerFixture(t, 2)
 	nativePath := filepath.Join(root, "TrueDown.exe")
 	if err := os.WriteFile(nativePath, nativePayload("TrueDown.exe", 1), 0700); err != nil {
 		t.Fatal(err)
 	}
 	archiveDigest := sha256Hex(archive)
+	var downloads atomic.Int32
 	var server *httptest.Server
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		manifest := updateManifest{SchemaVersion: 3, Product: "TrueDown", Repository: "truewayd/KDownloader", Version: "truedown-build-12", Build: 12,
-			ProtocolVersion: 1, Platform: "windows-" + runtime.GOARCH, Files: nativeFiles}
-		manifest.Asset.Name = installerAssetName(12)
-		manifest.Asset.Size = int64(len(archive))
-		manifest.Asset.SHA256 = archiveDigest
-		manifestData, _ := json.Marshal(manifest)
 		switch r.URL.Path {
 		case "/releases":
 			_ = json.NewEncoder(w).Encode([]map[string]any{{
-				"tag_name": "truedown-build-12", "draft": false, "prerelease": false, "unknown": "accepted",
+				"tag_name": fmt.Sprintf("truedown-build-%d", build), "draft": false, "prerelease": false, "unknown": "accepted",
 				"html_url": server.URL + "/release-page", "published_at": "2026-08-20T00:00:00Z",
 				"assets": []map[string]any{
-					{"name": installerAssetName(12), "size": len(archive), "browser_download_url": server.URL + "/archive"},
-					{"name": "truedown-installer-update-12.json", "size": len(manifestData), "browser_download_url": server.URL + "/manifest"},
+					{"name": installerAssetName(build), "size": len(archive), "browser_download_url": server.URL + "/archive"},
+					{"name": fmt.Sprintf("truedown-installer-update-%d.json", build), "size": len(manifestData), "browser_download_url": server.URL + "/manifest"},
 				},
 			}})
 		case "/manifest":
 			_, _ = w.Write(manifestData)
 		case "/archive":
+			downloads.Add(1)
 			_, _ = w.Write(archive)
 		default:
 			http.NotFound(w, r)
@@ -420,8 +459,8 @@ func TestTrueDownUpdateStagesCompleteVerifiedNativeBundle(t *testing.T) {
 
 	manager := newTestManager(t, root, stablePath, Options{
 		NativeExecutable:      nativePath,
-		CurrentVersion:        "truedown-build-10",
-		CurrentBuild:          10,
+		CurrentVersion:        fmt.Sprintf("truedown-build-%d", build-1),
+		CurrentBuild:          build - 1,
 		TrueDownReleasesURL:   server.URL + "/releases",
 		AllowInsecureLoopback: true,
 	})
@@ -429,7 +468,7 @@ func TestTrueDownUpdateStagesCompleteVerifiedNativeBundle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !snapshot.TrueDown.RestartRequired || snapshot.TrueDown.PendingBuild != 12 || !snapshot.TrueDown.UpdateAvailable {
+	if !snapshot.TrueDown.RestartRequired || snapshot.TrueDown.PendingBuild != build || !snapshot.TrueDown.UpdateAvailable {
 		t.Fatalf("unexpected staged update state: %+v", snapshot.TrueDown)
 	}
 	manager.mu.RLock()
@@ -447,14 +486,14 @@ func TestTrueDownUpdateStagesCompleteVerifiedNativeBundle(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := manager.UpdateTrueDown(context.Background()); err != nil || manager.state.PendingUpdate.File != pending.File {
+	if _, err := manager.UpdateTrueDown(context.Background()); err != nil || manager.state.PendingUpdate.File != pending.File || downloads.Load() != 1 {
 		t.Fatal("a verified stage was needlessly replaced", err)
 	}
 	if err := os.Remove(filepath.Join(stagedPath, "truedown-cli.exe")); err != nil {
 		t.Fatal(err)
 	}
 	repaired, err := manager.UpdateTrueDown(context.Background())
-	if err != nil || !repaired.TrueDown.RestartRequired || repaired.TrueDown.Error != "" || manager.state.PendingUpdate.File == pending.File {
+	if err != nil || !repaired.TrueDown.RestartRequired || repaired.TrueDown.Error != "" || manager.state.PendingUpdate.File == pending.File || downloads.Load() != 2 {
 		t.Fatal("a repeated check did not repair the broken stage", repaired, err)
 	}
 	if _, err := os.Lstat(stagedPath); !os.IsNotExist(err) {

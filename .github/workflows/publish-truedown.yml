@@ -168,6 +168,12 @@ jobs:
           $manifest.asset = [ordered]@{ name = $archive.Name; size = $archive.Length; sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive.FullName).Hash.ToLowerInvariant() }
           $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $env:UPDATE_MANIFEST -Encoding utf8NoBOM
 
+      - name: Verify release installer through the Windows updater
+        working-directory: truedown
+        env:
+          TRUEDOWN_TEST_RELEASE_UPDATE: "1"
+        run: go test ./internal/systemupdate -run '^TestWindowsReleaseInstallerUpdate$' -count=1 -v -timeout 6m
+
       - name: Upload build artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

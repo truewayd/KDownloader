@@ -50,8 +50,18 @@ Checking the same build reuses its verified stage. A missing or corrupt stage
 can be downloaded again in the same check. The updater retires its pointer
 before cleaning owned files. A recovery helper can restore the previous version
 from its backups even if the original staging directory has disappeared.
+Windows allows up to five seconds for temporary executable locks to clear when
+starting the installer, helper, replacement or restored application. Each retry verifies
+the executable's size and SHA-256. A process that has started proceeds directly
+to its normal lifecycle and health checks.
 After rollback, the restored application preserves the automatic update preference.
 It records the failed build separately and offers a manual retry in Settings.
+The status distinguishes preparation, file replacement, startup failure,
+early exit, timeout and interruption using fixed messages.
+Windows release CI serves the newly generated installer and its schema-3
+manifest over loopback and exercises the real updater before artifact upload.
+It checks the complete stage, a second check with no extra installer download,
+and a fresh download after a staged component goes missing.
 The main sidebar reports the updater-owned task's progress, speed, queued/paused
 state and verification, even when task filters hide that download. A verified
 program update exposes a restart action. Manual restarts reopen the main window.
