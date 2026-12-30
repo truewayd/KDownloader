@@ -78,19 +78,22 @@ func (controller *engineController) StartUpdate(operation string) (systemupdate.
 	}
 	controller.requestedUpdate = operation
 	controller.updateWorkers.Add(1)
-	controller.lastError = ""
+	if operation == "next-engine" {
+		controller.lastError = ""
+		snapshot.Engine.Error = ""
+	} else {
+		snapshot.TrueDown.Error = ""
+	}
 	controller.mu.Unlock()
 	snapshot.Busy, snapshot.Error = operation, ""
 	go func() {
 		defer controller.updateWorkers.Done()
-		var err error
+		// Each operation persists its own result. A program failure must never
+		// overwrite the last engine result or schedule an engine retry.
 		if operation == "truedown" {
-			_, err = controller.UpdateTrueDown(controller.updateContext)
+			_, _ = controller.UpdateTrueDown(controller.updateContext)
 		} else {
-			_, err = controller.InstallNext(controller.updateContext)
-		}
-		if err != nil {
-			controller.updates.RecordEngineError(err)
+			_, _ = controller.InstallNext(controller.updateContext)
 		}
 		controller.mu.Lock()
 		controller.requestedUpdate = ""

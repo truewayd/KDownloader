@@ -83,7 +83,7 @@ func (m *Manager) launchNativeApply(arguments []string) error {
 		return fmt.Errorf("another native update needs to finish before restarting")
 	}
 	m.mu.Lock()
-	if m.applyLaunched {
+	if m.applyLaunched || m.busy != "" {
 		m.mu.Unlock()
 		return fmt.Errorf("native update already in progress")
 	}
@@ -92,7 +92,7 @@ func (m *Manager) launchNativeApply(arguments []string) error {
 		m.mu.Unlock()
 		return fmt.Errorf("no complete native update is staged")
 	}
-	stage, err := m.pendingUpdatePathLocked(pending)
+	stage, err := m.pendingUpdatePath(pending)
 	if err != nil {
 		m.mu.Unlock()
 		return err
@@ -107,18 +107,8 @@ func (m *Manager) launchNativeApply(arguments []string) error {
 			m.mu.Unlock()
 		}
 	}()
-	if err := validateNativeFiles(pending.NativeFiles); err != nil {
+	if err := m.verifyPendingStage(pending, stage); err != nil {
 		return err
-	}
-	if err := nativeDirectory(stage); err != nil {
-		return err
-	}
-	for _, file := range pending.NativeFiles {
-		if err := verifyNativeFile(stage, file); err != nil {
-			m.discardPendingUpdate(pending.Build, err)
-			removeNativeStage(stage)
-			return err
-		}
 	}
 	token, err := randomToken()
 	if err != nil {
@@ -385,7 +375,9 @@ func runNativeTransaction(path string, recoverOnly bool) error {
 	if err := validateNativeTransaction(path, transaction); err != nil {
 		return err
 	}
-	for _, directory := range []string{transaction.Directory, transaction.Stage, filepath.Dir(path)} {
+	// Recovery needs the installation, journal and backups. A vanished stage
+	// cannot prevent rollback or the commit of an already healthy replacement.
+	for _, directory := range []string{transaction.Directory, filepath.Dir(path)} {
 		if err := nativeDirectory(directory); err != nil {
 			return err
 		}
@@ -434,7 +426,10 @@ func runNativeTransaction(path string, recoverOnly bool) error {
 	failure := "native update was interrupted"
 	if !recoverOnly && !healthy {
 		failure = "native update could not prepare the replacement files"
-		updateErr = prepareNativeFiles(transaction)
+		updateErr = nativeDirectory(transaction.Stage)
+		if updateErr == nil {
+			updateErr = prepareNativeFiles(transaction)
+		}
 		if updateErr == nil {
 			failure = "native update could not replace the installed files"
 			updateErr = replaceNativeFiles(transaction)

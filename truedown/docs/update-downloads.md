@@ -30,13 +30,26 @@ download defaults. Explicit task modes and legacy proxy arguments keep their
 own values. MEGA module processes receive the selected route through their
 private protocol and use the same policy to install it into their HTTP client.
 
-With automatic updates enabled, Windows checks about eight seconds after startup
-and every twelve hours thereafter, then downloads and verifies eligible updates.
-Pending updates are considered for application every thirty seconds while waiting
-for an idle queue.
-The check timestamp is persisted before network work, so restarting the core does
-not reset the twelve-hour interval after a failed or interrupted attempt. Manual
-checks and explicitly re-enabling automatic updates can retry immediately.
+Windows checks for due updates about eight seconds after startup. The thirty-second
+maintenance tick compares the program and NEXT timestamps independently against
+their twelve-hour intervals, then checks whether the queue is idle for installation.
+Each attempt records its time and a recovery message before the first request.
+The running application displays live progress. Completion replaces the recovery
+message with the actual result. Manual checks and re-enabling the relevant
+automatic update switch allow an immediate retry.
+
+Release metadata reads share a 45-second deadline per resource, with up to three
+attempts for transient failures and short server retry delays. The engine owns
+package retries. Each upstream asset stream has a 45-second idle timeout and a
+30-minute deadline. Pausing a task closes the stream. Resuming opens a new one.
+After an unexpected exit, the core marks unfinished updater tasks tied to the
+old process's temporary loopback relay as interrupted. Their partial files and
+records remain available. Start a fresh attempt in Settings.
+
+Checking the same build reuses its verified stage. A missing or corrupt stage
+can be downloaded again in the same check. The updater retires its pointer
+before cleaning owned files. A recovery helper can restore the previous version
+from its backups even if the original staging directory has disappeared.
 After rollback, the restored application preserves the automatic update preference.
 It records the failed build separately and offers a manual retry in Settings.
 The main sidebar reports the updater-owned task's progress, speed, queued/paused

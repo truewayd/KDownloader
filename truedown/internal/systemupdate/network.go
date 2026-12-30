@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -114,7 +115,14 @@ func (m *Manager) updateTrueDown(ctx context.Context, automatic bool) error {
 	pending := m.state.PendingUpdate
 	m.mu.RUnlock()
 	if !shouldStageTrueDownUpdate(pending, available.Build) {
-		return nil
+		stage, pathErr := m.pendingUpdatePath(pending)
+		if pathErr != nil {
+			return pathErr
+		}
+		err := m.verifyPendingStage(pending, stage)
+		if !errors.Is(err, errStageRetired) || available.Build != pending.Build {
+			return err
+		}
 	}
 	return m.stageTrueDown(ctx, available)
 }
@@ -251,6 +259,14 @@ func (m *Manager) InstallNext(ctx context.Context) (Snapshot, error) {
 }
 
 func (m *Manager) installNext(ctx context.Context, automatic bool) error {
+	m.mu.Lock()
+	nextState := m.state
+	nextState.NextLastCheckedAt = m.now().UTC()
+	if err := m.persistStateLocked(nextState); err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	m.mu.Unlock()
 	var release githubRelease
 	if err := m.fetchJSON(ctx, m.nextReleaseURL, maxGitHubResponseBytes, &release); err != nil {
 		return fmt.Errorf("check Aria2 Next release: %w", err)
@@ -263,12 +279,6 @@ func (m *Manager) installNext(ctx context.Context, automatic bool) error {
 		return fmt.Errorf("Aria2 Next release does not match this TrueDown build's reviewed version %s", m.nextReleaseVersion)
 	}
 	m.mu.Lock()
-	nextState := m.state
-	nextState.NextLastCheckedAt = m.now().UTC()
-	if err := m.persistStateLocked(nextState); err != nil {
-		m.mu.Unlock()
-		return err
-	}
 	m.availableNext = available
 	installed := m.state.NextEngine
 	if installed != nil && compareEngineVersions(available.Version, installed.Version) <= 0 {
@@ -435,14 +445,9 @@ func (m *Manager) RunAutomatic(ctx context.Context, canApply func() bool) <-chan
 		case <-initial.C:
 		}
 		m.cleanupUpdateDownloads()
-		checkTicker := time.NewTicker(12 * time.Hour)
 		applyTicker := time.NewTicker(30 * time.Second)
-		defer checkTicker.Stop()
 		defer applyTicker.Stop()
-		m.runAutomaticCheck(ctx)
-		if m.checkNextAutomatically != nil {
-			m.checkNextAutomatically(ctx)
-		}
+		m.checkDueUpdates(ctx)
 		m.tryAutomaticApply(canApply)
 		if m.applyNextAutomatically != nil {
 			m.applyNextAutomatically()
@@ -451,44 +456,60 @@ func (m *Manager) RunAutomatic(ctx context.Context, canApply func() bool) <-chan
 			select {
 			case <-ctx.Done():
 				return
-			case <-checkTicker.C:
-				m.runAutomaticCheck(ctx)
-				if m.checkNextAutomatically != nil {
-					m.checkNextAutomatically(ctx)
-				}
 			case <-applyTicker.C:
 				m.cleanupUpdateDownloads()
+				m.checkDueUpdates(ctx)
 				m.tryAutomaticApply(canApply)
 				if m.applyNextAutomatically != nil {
 					m.applyNextAutomatically()
 				}
 			case <-m.wakeAutomatic:
-				m.runAutomaticCheck(ctx)
-				if m.checkNextAutomatically != nil {
-					m.checkNextAutomatically(ctx)
-				}
+				m.checkDueUpdates(ctx)
 			}
 		}
 	}()
 	return done
 }
 
+// Reuse the maintenance tick so a restart shortly before a due check does not
+// postpone it by another twelve hours. Both clocks survive process restarts.
+func (m *Manager) checkDueUpdates(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+	m.runAutomaticCheck(ctx)
+	if m.checkNextAutomatically == nil || ctx.Err() != nil {
+		return
+	}
+	m.mu.RLock()
+	due := m.state.AutoUpdateNext && m.state.NextEngine != nil && m.busy == "" && !m.applyLaunched &&
+		checkDue(m.now(), m.state.NextLastCheckedAt)
+	m.mu.RUnlock()
+	if due {
+		m.checkNextAutomatically(ctx)
+	}
+}
+
+func checkDue(now, checked time.Time) bool {
+	return checked.IsZero() || now.Sub(checked) >= 12*time.Hour || checked.Sub(now) > 12*time.Hour
+}
+
 func (m *Manager) runAutomaticCheck(ctx context.Context) {
 	if m.programUpdatesDisabled || m.currentBuild <= 0 {
+		return
+	}
+	m.mu.RLock()
+	enabled := m.state.AutoUpdateTrueDown && m.busy == "" && !m.applyLaunched
+	pending := m.state.PendingUpdate != nil && m.state.PendingUpdate.Build > m.currentBuild
+	lastChecked := m.state.LastCheckedAt
+	m.mu.RUnlock()
+	if !enabled || pending || !checkDue(m.now(), lastChecked) {
 		return
 	}
 	if m.nativeExecutable != "" {
 		if _, err := os.Lstat(filepath.Join(m.baseDir, nativeMarkerName)); !os.IsNotExist(err) {
 			return
 		}
-	}
-	m.mu.RLock()
-	enabled := m.state.AutoUpdateTrueDown
-	pending := m.state.PendingUpdate != nil && m.state.PendingUpdate.Build > m.currentBuild
-	lastChecked := m.state.LastCheckedAt
-	m.mu.RUnlock()
-	if !enabled || pending || (!lastChecked.IsZero() && m.now().Sub(lastChecked) < 12*time.Hour) {
-		return
 	}
 	_, _ = m.checkTrueDown(ctx, true)
 }
@@ -550,17 +571,40 @@ func (m *Manager) fetchText(ctx context.Context, rawURL string, maximum int64, t
 }
 
 func (m *Manager) fetch(ctx context.Context, rawURL string, maximum int64) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	for attempt := 0; ; attempt++ {
+		data, err := m.fetchMetadata(ctx, rawURL, maximum)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err == nil || attempt >= 2 {
+			return data, err
+		}
+		delay, retry := metadataRetry(err, attempt)
+		if !retry {
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(delay):
+		}
+	}
+}
+
+func (m *Manager) fetchMetadata(ctx context.Context, rawURL string, maximum int64) ([]byte, error) {
 	request, err := m.newRequest(ctx, rawURL)
 	if err != nil {
 		return nil, err
 	}
 	response, err := m.client.Do(request)
 	if err != nil {
-		return nil, err
+		return nil, requestError(err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("server returned HTTP %d", response.StatusCode)
+		return nil, metadataStatus{response.StatusCode, response.Header.Get("Retry-After")}
 	}
 	if response.ContentLength > maximum {
 		return nil, fmt.Errorf("response exceeds the allowed size")
@@ -583,9 +627,9 @@ func (m *Manager) downloadFile(ctx context.Context, rawURL, name, directory stri
 	if err != nil {
 		return "", "", 0, err
 	}
-	response, err := m.client.Do(request)
+	response, err := m.openAsset(request, assetIdleTimeout)
 	if err != nil {
-		return "", "", 0, err
+		return "", "", 0, requestError(err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {

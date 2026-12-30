@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"truedown/internal/updatecache"
 )
 
 // Engine binaries have a separate lifecycle. Only these application-owned
@@ -62,7 +64,10 @@ func nativeHash(path string, maximum int64) (string, int64, error) {
 
 func verifyNativeFile(directory string, file nativeFile) error {
 	digest, size, err := nativeHash(filepath.Join(directory, file.Name), nativeLimit(file.Name))
-	if err != nil || digest != file.SHA256 || size != file.Size {
+	if err != nil {
+		return fmt.Errorf("verify native file %s: %w", file.Name, err)
+	}
+	if digest != file.SHA256 || size != file.Size {
 		return fmt.Errorf("native file %s failed its size or SHA-256 check", file.Name)
 	}
 	return nil
@@ -129,7 +134,7 @@ func (m *Manager) stageNativePayload(archivePath string, available *availableApp
 	}
 	keep = true
 	if previous != nil && len(previous.NativeFiles) > 0 && previous.File != next.PendingUpdate.File {
-		if old, err := m.pendingUpdatePathLocked(previous); err == nil {
+		if old, err := m.pendingUpdatePath(previous); err == nil {
 			removeNativeStage(old)
 		}
 	}
@@ -195,8 +200,22 @@ func extractNativeArchive(archivePath, destination string, files []nativeFile) e
 }
 
 func removeNativeStage(directory string) {
-	for _, name := range nativeNames {
-		_ = os.Remove(filepath.Join(directory, name))
+	if !strings.HasPrefix(filepath.Base(directory), "native-build-") {
+		return
 	}
-	_ = os.Remove(directory)
+	root, err := updatecache.Open(filepath.Dir(directory))
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	_ = updatecache.RemoveFlat(root, filepath.Base(directory), nativeStageFile)
+}
+
+func nativeStageFile(name string) bool {
+	for _, expected := range nativeNames {
+		if name == expected {
+			return true
+		}
+	}
+	return false
 }

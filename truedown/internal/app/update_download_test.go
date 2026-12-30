@@ -2,16 +2,60 @@ package app
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
 	"truedown/internal/downloader"
 	"truedown/internal/systemupdate"
 )
+
+func TestBackgroundProgramFailurePreservesEngineResult(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("program installation is Windows-only")
+	}
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
+	root := t.TempDir()
+	native := filepath.Join(root, "TrueDown.exe")
+	if err := os.WriteFile(native, []byte("MZ-test"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	options := systemupdate.Options{
+		BaseDir: root, DataDir: root, CurrentBuild: 1, NativeExecutable: native,
+		StableEnginePath: filepath.Join(root, "aria2c.exe"), AllowInsecureLoopback: true, TrueDownReleasesURL: server.URL,
+		InspectEngine: func(string) (string, string, error) { return systemupdate.EngineStable, "1.37.0", nil },
+	}
+	updates, err := systemupdate.New(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updates.RecordEngineError(errors.New("previous engine failure"))
+	controller := newEngineController(updates, &managerHost{}, nil)
+	if _, err := controller.StartUpdate("truedown"); err != nil {
+		t.Fatal(err)
+	}
+	controller.waitUpdates()
+	check := func(snapshot systemupdate.Snapshot) {
+		t.Helper()
+		if snapshot.Busy != "" || !strings.Contains(snapshot.TrueDown.Error, "HTTP 404") ||
+			snapshot.Engine.Error != "previous engine failure" {
+			t.Fatalf("wrong result ownership: %+v", snapshot)
+		}
+	}
+	check(controller.Snapshot())
+	reloaded, err := systemupdate.New(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(reloaded.Snapshot())
+}
 
 func TestUpdateProxyFollowsCurrentManagerAndFailsClosedWhenUnavailable(t *testing.T) {
 	request, _ := http.NewRequest(http.MethodGet, "https://github.com/update.bin", nil)

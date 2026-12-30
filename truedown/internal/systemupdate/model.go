@@ -275,10 +275,8 @@ func New(options Options) (*Manager, error) {
 		if proxy == nil {
 			proxy = netproxy.System
 		}
-		client = &http.Client{
-			Transport: netproxy.NewTransport(proxy),
-			Timeout:   45 * time.Second,
-		}
+		// Metadata has a total deadline. Asset streams have an idle deadline.
+		client = &http.Client{Transport: netproxy.NewTransport(proxy)}
 	}
 	now := options.Now
 	if now == nil {
@@ -564,6 +562,9 @@ func (m *Manager) SetSettings(settings Settings) (Snapshot, error) {
 	}
 	if settings.AutoUpdateNext != nil {
 		next.AutoUpdateNext = *settings.AutoUpdateNext
+		if next.AutoUpdateNext && !m.state.AutoUpdateNext {
+			next.NextLastCheckedAt = time.Time{}
+		}
 	}
 	wake := next.AutoUpdateTrueDown && !m.state.AutoUpdateTrueDown || next.AutoUpdateNext && !m.state.AutoUpdateNext
 	if err := m.persistStateLocked(next); err != nil {
@@ -628,6 +629,10 @@ func (m *Manager) requestRestart(automatic bool) error {
 	if automatic && (!m.state.AutoUpdateTrueDown || m.busy != "" || m.applyLaunched) {
 		m.mu.RUnlock()
 		return nil
+	}
+	if m.busy != "" || m.applyLaunched {
+		m.mu.RUnlock()
+		return fmt.Errorf("an update operation is already running")
 	}
 	pending := m.state.PendingUpdate
 	restart := m.restart
@@ -866,25 +871,23 @@ func (m *Manager) loadState() error {
 	state.LastUpdateError = truncate(state.LastUpdateError, 1024)
 	state.NextUpdateError = truncate(state.NextUpdateError, 1024)
 	m.prunedNativeState = false
-	if state.PendingUpdate != nil {
-		if filepath.Base(state.PendingUpdate.File) != state.PendingUpdate.File || state.PendingUpdate.Build <= 0 || normalizeSHA256(state.PendingUpdate.SHA256) == "" {
-			return fmt.Errorf("invalid pending TrueDown update metadata")
-		}
-		state.PendingUpdate.SHA256 = strings.ToLower(state.PendingUpdate.SHA256)
-		if len(state.PendingUpdate.NativeFiles) > 0 {
-			if err := validateNativeFiles(state.PendingUpdate.NativeFiles); err != nil {
-				return err
+	if pending := state.PendingUpdate; pending != nil {
+		// Retire only the invalid stage, preserving engine selection and preferences.
+		pending.SHA256 = normalizeSHA256(pending.SHA256)
+		switch {
+		case len(pending.NativeFiles) == 0 || pending.Build <= m.currentBuild:
+			state.PendingUpdate = nil
+		case pending.SHA256 == "" || pending.Build <= 0 || validateNativeFiles(pending.NativeFiles) != nil:
+			state.PendingUpdate = nil
+			state.LastUpdateError = "staged TrueDown update needs a new download"
+		case m.nativeExecutable != "":
+			stage, pathErr := m.pendingUpdatePath(pending)
+			if pathErr != nil || os.IsNotExist(nativeDirectory(stage)) {
+				state.PendingUpdate = nil
+				state.LastUpdateError = "staged TrueDown update needs a new download"
 			}
 		}
-		// A legacy single-file stage cannot be applied to a native package.
-		if len(state.PendingUpdate.NativeFiles) == 0 {
-			state.PendingUpdate = nil
-			m.prunedNativeState = true
-		}
-		if state.PendingUpdate != nil && state.PendingUpdate.Build <= m.currentBuild {
-			m.prunedNativeState = len(state.PendingUpdate.NativeFiles) > 0
-			state.PendingUpdate = nil
-		}
+		m.prunedNativeState = state.PendingUpdate == nil
 	}
 	m.state = state
 	return nil
@@ -904,7 +907,16 @@ func (m *Manager) persistLocked() error {
 
 func (m *Manager) persistStateLocked(next persistedState) error {
 	next.SchemaVersion = stateSchemaVersion
-	data, err := json.MarshalIndent(next, "", "  ")
+	// An attempt timestamp survives a crash. Until finish commits the result,
+	// a new process must not display that timestamp as a successful check.
+	disk := next
+	if m.busy == "truedown" && disk.PendingUpdate == nil && disk.LastUpdateError == "" {
+		disk.LastUpdateError = "TrueDown update interrupted"
+	}
+	if m.busy == "next-engine" && disk.NextUpdateError == "" {
+		disk.NextUpdateError = "NEXT update interrupted"
+	}
+	data, err := json.MarshalIndent(disk, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encode update settings: %w", err)
 	}

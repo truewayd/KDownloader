@@ -4,10 +4,34 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
+
+// A relay belongs to the process that created it. After an abrupt exit even
+// paused tasks must release the idle gate. Remote module URLs remain resumable.
+func (m *Manager) retireInterruptedUpdateRelays() {
+	var retired []*Task
+	for _, task := range m.tasks {
+		if !task.UpdateDownload || !strings.HasPrefix(task.Link, "http://127.0.0.1:") || !strings.Contains(task.Link, "/update/") {
+			continue
+		}
+		switch task.Status {
+		case StatusQueued, StatusDownloading, StatusPaused:
+			m.setStatusLocked(task, StatusError)
+			task.Progress = ""
+			task.Error = "Update interrupted. Start the update again in Settings."
+			m.touchTaskLocked(task)
+			retired = append(retired, task)
+		}
+	}
+	if err := m.store.UpdateBatch(retired); err != nil {
+		log.Printf("persist interrupted update tasks: %v", err)
+	}
+}
 
 // DownloadUpdate uses ordinary durable tasks, including queue limits and user
 // pause/resume/removal. Only the staging copy is consumed before installation;

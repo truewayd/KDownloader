@@ -503,6 +503,7 @@ func NewManagerWithConfig(aria2Path, defaultDir, databasePath string, config Man
 	sort.Slice(m.orderedIDs, func(i, j int) bool { return m.orderedIDs[i] < m.orderedIDs[j] })
 	m.structureRev = m.revision
 	m.nextID.Store(maxID)
+	m.retireInterruptedUpdateRelays()
 	m.cleanupModuleCache(true)
 	m.wg.Add(2)
 	go m.persistenceWriter()

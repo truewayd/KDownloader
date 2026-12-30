@@ -49,7 +49,7 @@ async function until(check, timeout = 180000) {
 }
 async function exists(file) { return fs.stat(file).then(() => true, () => false); }
 
-const modes = ["update", "automatic-update", "health-rollback", "missing-surface-rollback", "interrupted-rollback"];
+const modes = ["update", "automatic-update", "health-rollback", "missing-surface-rollback", "interrupted-rollback", "lost-stage-rollback"];
 if (process.argv[4] && !modes.includes(process.argv[4])) throw new Error("Unknown acceptance mode");
 for (const mode of process.argv[4] ? [process.argv[4]] : modes) {
   const directory = path.join(fixture, mode, "Application with spaces");
@@ -107,7 +107,8 @@ for (const mode of process.argv[4] ? [process.argv[4]] : modes) {
     await fs.writeFile(statePath, JSON.stringify(state));
     const markerPath = path.join(directory, "TrueDown.update.json");
     let outgoing, helperPath, handoffStart;
-    if (mode === "interrupted-rollback") {
+    const recovering = mode === "interrupted-rollback" || mode === "lost-stage-rollback";
+    if (recovering) {
       const token = randomBytes(24).toString("hex");
       const transactionPath = path.join(updates, `native-apply-${token}.json`);
       const helper = path.join(updates, `TrueDown-native-updater-${token}.exe`);
@@ -119,6 +120,7 @@ for (const mode of process.argv[4] ? [process.argv[4]] : modes) {
         await fs.copyFile(path.join(directory, file.name), path.join(directory, file.name + ".previous"));
       }
       await fs.copyFile(path.join(stage, "truedown-core.exe"), path.join(directory, "truedown-core.exe"));
+      if (mode === "lost-stage-rollback") await fs.rename(stage, stage + "-unavailable");
       await fs.writeFile(transactionPath, JSON.stringify({ schemaVersion: 1, build: targetBuild, directory, stage, statePath,
         healthPath: path.join(updates, `native-health-${token}`), token, arguments: ["--background", "--data-dir", profile], files: replacements }));
       await fs.writeFile(markerPath, JSON.stringify({ schemaVersion: 1, transaction: transactionPath, helper, sha256: (await metadata(updates, path.basename(helper))).sha256, token }));
@@ -163,7 +165,7 @@ for (const mode of process.argv[4] ? [process.argv[4]] : modes) {
     }
     await until(async () => {
       if (await build() !== wanted) return false;
-      if (mode !== "interrupted-rollback") {
+      if (!recovering) {
         assert.notEqual(outgoing.exitCode, null, "the replacement must not start while the outgoing shell is alive");
       }
       return true;

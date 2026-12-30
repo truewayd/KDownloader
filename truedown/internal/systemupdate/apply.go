@@ -34,19 +34,21 @@ func (m *Manager) LaunchPendingApply(arguments []string) error {
 	return m.launchNativeApply(arguments)
 }
 
-func (m *Manager) discardPendingUpdate(build int64, updateErr error) {
+func (m *Manager) discardPendingUpdate(pending *pendingAppUpdate, updateErr error) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	next := m.state
-	if next.PendingUpdate != nil && next.PendingUpdate.Build == build {
-		next.PendingUpdate = nil
+	if next.PendingUpdate != pending {
+		return fmt.Errorf("the staged update changed during verification")
 	}
-	m.lastError = truncate(updateErr.Error(), 1024)
-	m.lastErrorScope = "truedown"
-	next.LastUpdateError = m.lastError
+	next.PendingUpdate = nil
+	next.LastUpdateError = truncate(updateErr.Error(), 1024)
 	if persistErr := m.persistStateLocked(next); persistErr != nil {
-		m.lastError += fmt.Sprintf("; persist update failure: %v", persistErr)
+		m.lastErrorScope = "truedown"
+		m.lastError = fmt.Sprintf("persist update failure: %v", persistErr)
+		return fmt.Errorf("persist update failure: %w", persistErr)
 	}
+	return nil
 }
 
 func (m *Manager) recordUpdateError(updateErr error) {
@@ -61,8 +63,9 @@ func (m *Manager) recordUpdateError(updateErr error) {
 	_ = m.persistLocked()
 }
 
-func (m *Manager) pendingUpdatePathLocked(pending *pendingAppUpdate) (string, error) {
-	if pending == nil || filepath.Base(pending.File) != pending.File || pending.File == "." || pending.File == "" {
+func (m *Manager) pendingUpdatePath(pending *pendingAppUpdate) (string, error) {
+	if pending == nil || filepath.Base(pending.File) != pending.File ||
+		!strings.HasPrefix(pending.File, fmt.Sprintf("native-build-%d-", pending.Build)) {
 		return "", fmt.Errorf("invalid staged TrueDown update metadata")
 	}
 	root := filepath.Clean(m.updatesDir)
@@ -72,6 +75,33 @@ func (m *Manager) pendingUpdatePathLocked(pending *pendingAppUpdate) (string, er
 	}
 	return path, nil
 }
+
+func (m *Manager) verifyPendingStage(pending *pendingAppUpdate, stage string) error {
+	err := validateNativeFiles(pending.NativeFiles)
+	if err == nil {
+		err = nativeDirectory(stage)
+	}
+	if err == nil {
+		for _, file := range pending.NativeFiles {
+			if err = verifyNativeFile(stage, file); err != nil {
+				break
+			}
+		}
+	}
+	if err == nil || retryableNativeReplace(err) {
+		return err
+	}
+	// A missing or damaged stage must not keep advertising Restart. Retire
+	// only this stage, and only after its pointer has been durably cleared.
+	failure := fmt.Errorf("staged TrueDown build %d needs a new download: %w", pending.Build, err)
+	if persistErr := m.discardPendingUpdate(pending, failure); persistErr != nil {
+		return errors.Join(failure, persistErr)
+	}
+	removeNativeStage(stage)
+	return fmt.Errorf("%w: %w", errStageRetired, failure)
+}
+
+var errStageRetired = errors.New("update stage retired")
 
 // Keep the journal if the child cannot be reaped. Replacing files underneath
 // a possibly live shell would make a later recovery ambiguous.

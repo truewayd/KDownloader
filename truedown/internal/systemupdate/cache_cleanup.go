@@ -69,14 +69,7 @@ func (m *Manager) cleanupUpdateCache() {
 			if info.Mode().IsRegular() && (abandonedCopyName.MatchString(name) || ownedHelper || (directory == m.enginesDir && nextDownloadName.MatchString(name) && !keep[name])) {
 				err = root.Remove(name)
 			} else if directory == m.updatesDir && abandonedStageName.MatchString(name) && (m.state.PendingUpdate == nil || !strings.EqualFold(m.state.PendingUpdate.File, name)) {
-				err = updatecache.RemoveFlat(root, name, func(file string) bool {
-					for _, expected := range nativeNames {
-						if file == expected {
-							return true
-						}
-					}
-					return false
-				})
+				err = updatecache.RemoveFlat(root, name, nativeStageFile)
 			}
 			if err != nil {
 				log.Printf("clean update cache %s: %v", name, err)

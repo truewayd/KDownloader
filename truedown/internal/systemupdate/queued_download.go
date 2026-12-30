@@ -61,7 +61,7 @@ func (m *Manager) downloadQueuedAsset(ctx context.Context, rawURL, name, directo
 				request.Header.Set("Range", value)
 				request.Header.Set("If-Range", r.Header.Get("If-Range"))
 			}
-			response, err := m.client.Do(request)
+			response, err := m.openAsset(request, assetIdleTimeout)
 			if err != nil {
 				http.Error(w, "Update server unavailable", 502)
 				return

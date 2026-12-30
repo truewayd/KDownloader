@@ -30,6 +30,39 @@ func TestRunAutomaticStopsWhenContextIsCanceled(t *testing.T) {
 	}
 }
 
+func TestInterruptedCheckDoesNotBecomeSuccessOnRestart(t *testing.T) {
+	for _, kind := range []string{"truedown", "next-engine"} {
+		t.Run(kind, func(t *testing.T) {
+			root := t.TempDir()
+			stable := filepath.Join(root, "aria2c.exe")
+			if err := os.WriteFile(stable, []byte("stable"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			manager := newTestManager(t, root, stable, Options{})
+			if err := manager.begin(kind); err != nil {
+				t.Fatal(err)
+			}
+			enable := true
+			if _, err := manager.SetSettings(Settings{AutoUpdateTrueDown: &enable}); err != nil {
+				t.Fatal(err)
+			}
+			if manager.Snapshot().Error != "" {
+				t.Fatal("live check incorrectly shows interruption")
+			}
+			read := func() Snapshot { return newTestManager(t, root, stable, Options{}).Snapshot() }
+			before := read()
+			if strings.Contains(before.TrueDown.Error, "interrupted") != (kind == "truedown") ||
+				strings.Contains(before.Engine.Error, "interrupted") != (kind == "next-engine") {
+				t.Fatal("lost interrupted operation", before)
+			}
+			manager.finish(nil)
+			if after := read(); after.Error != "" {
+				t.Fatal("success retained interruption", after)
+			}
+		})
+	}
+}
+
 func TestAutomaticUpdateRetrySurvivesRestartAndRollback(t *testing.T) {
 	requests := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -41,7 +74,7 @@ func TestAutomaticUpdateRetrySurvivesRestartAndRollback(t *testing.T) {
 			}}})
 			return
 		}
-		http.Error(w, "release unavailable", http.StatusServiceUnavailable)
+		http.Error(w, "release unavailable", http.StatusNotFound)
 	}))
 	defer server.Close()
 	now := time.Now().UTC()
@@ -135,6 +168,89 @@ func TestAutomaticApplyHonorsSettingAndIdleState(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestIndependentAutomaticDeadlinesAndBusyRestart(t *testing.T) {
+	now := time.Now().UTC()
+	checks := 0
+	manager := &Manager{currentBuild: 1, now: func() time.Time { return now },
+		state: persistedState{AutoUpdateNext: true, NextEngine: &installedEngine{}, NextLastCheckedAt: now.Add(-12*time.Hour + time.Second)}}
+	manager.checkNextAutomatically = func(context.Context) {
+		checks++
+		manager.state.NextLastCheckedAt = now
+	}
+	manager.checkDueUpdates(context.Background())
+	if checks != 0 || checkDue(now, now.Add(-time.Hour)) {
+		t.Fatal("restarting triggered an early check")
+	}
+	now = now.Add(30 * time.Second)
+	manager.checkDueUpdates(context.Background())
+	manager.checkDueUpdates(context.Background())
+	if checks != 1 || !checkDue(now, now.Add(-12*time.Hour)) {
+		t.Fatal("restart delayed a due check or caused repeated checks")
+	}
+	manager.state.PendingUpdate = &pendingAppUpdate{Build: 2}
+	manager.busy = "truedown"
+	manager.restart = func() error { t.Fatal("overlapping restart"); return nil }
+	if err := manager.RequestRestart(); err == nil {
+		t.Fatal("manual restart overlapped a staging operation")
+	}
+}
+
+func TestMissingStagePreservesSettingsAndOffersNewDownload(t *testing.T) {
+	for _, scenario := range []string{"missing", "foreign", "write-failure", "startup"} {
+		t.Run(scenario, func(t *testing.T) {
+			tx, _ := nativeFixture(t)
+			pending := &pendingAppUpdate{Build: tx.Build, File: filepath.Base(tx.Stage), SHA256: strings.Repeat("a", 64)}
+			for _, file := range tx.Files {
+				pending.NativeFiles = append(pending.NativeFiles, file.New)
+			}
+			m := &Manager{currentBuild: 1, statePath: tx.StatePath, updatesDir: filepath.Dir(tx.Stage),
+				nativeExecutable: filepath.Join(tx.Directory, "TrueDown.exe"),
+				state: persistedState{SchemaVersion: 1, EnginePreference: EngineStable, AutoUpdateNext: true,
+					NextUpdateError: "unrelated", PendingUpdate: pending}}
+			if err := m.persistLocked(); err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "missing" || scenario == "startup" {
+				removeNativeStage(tx.Stage)
+			} else {
+				if err := os.Remove(filepath.Join(tx.Stage, nativeNames[0])); err != nil {
+					t.Fatal(err)
+				}
+				if scenario == "foreign" {
+					if err := os.WriteFile(filepath.Join(tx.Stage, "other.txt"), []byte("preserve"), 0600); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					m.statePath = t.TempDir()
+				}
+			}
+			if scenario == "startup" {
+				if err := m.loadState(); err != nil || !m.prunedNativeState {
+					t.Fatal("startup retained missing update", err)
+				}
+			} else if err := m.verifyPendingStage(pending, tx.Stage); err == nil {
+				t.Fatal("broken update was accepted")
+			}
+			if scenario == "write-failure" || scenario == "foreign" {
+				if _, err := os.Stat(filepath.Join(tx.Stage, nativeNames[1])); err != nil {
+					t.Fatal("stage contents were removed", err)
+				}
+			}
+			if scenario == "write-failure" {
+				if !m.HasPendingUpdate() {
+					t.Fatal("failed write changed the live stage")
+				}
+				return
+			}
+			state := m.Snapshot()
+			if state.TrueDown.RestartRequired || state.TrueDown.Error == "" || state.TrueDown.AutoUpdate ||
+				state.Engine.Error != "unrelated" || !state.Engine.AutoUpdate {
+				t.Fatalf("missing stage damaged preferences or kept a stale restart: %+v", state)
+			}
+		})
 	}
 }
 
@@ -318,7 +434,7 @@ func TestTrueDownUpdateStagesCompleteVerifiedNativeBundle(t *testing.T) {
 	}
 	manager.mu.RLock()
 	pending := *manager.state.PendingUpdate
-	stagedPath, pathErr := manager.pendingUpdatePathLocked(&pending)
+	stagedPath, pathErr := manager.pendingUpdatePath(&pending)
 	manager.mu.RUnlock()
 	if pathErr != nil {
 		t.Fatal(pathErr)
@@ -330,6 +446,19 @@ func TestTrueDownUpdateStagesCompleteVerifiedNativeBundle(t *testing.T) {
 		if err := verifyNativeFile(stagedPath, file); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if _, err := manager.UpdateTrueDown(context.Background()); err != nil || manager.state.PendingUpdate.File != pending.File {
+		t.Fatal("a verified stage was needlessly replaced", err)
+	}
+	if err := os.Remove(filepath.Join(stagedPath, "truedown-cli.exe")); err != nil {
+		t.Fatal(err)
+	}
+	repaired, err := manager.UpdateTrueDown(context.Background())
+	if err != nil || !repaired.TrueDown.RestartRequired || repaired.TrueDown.Error != "" || manager.state.PendingUpdate.File == pending.File {
+		t.Fatal("a repeated check did not repair the broken stage", repaired, err)
+	}
+	if _, err := os.Lstat(stagedPath); !os.IsNotExist(err) {
+		t.Fatal("previous stage survived repair", err)
 	}
 }
 

@@ -3,11 +3,83 @@ package downloader
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestStartupRetiresOnlyInterruptedLocalUpdateTransfers(t *testing.T) {
+	root := t.TempDir()
+	database := filepath.Join(root, "records.db")
+	m, err := NewManager("unused", root, filepath.Join(root, "seed.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Stop()
+	statuses := []Status{StatusQueued, StatusDownloading, StatusPaused, StatusDone, StatusPaused, StatusPaused}
+	var tasks []*Task
+	for i, status := range statuses {
+		link := fmt.Sprintf("http://127.0.0.1:1234/update/%064x", i)
+		name := fmt.Sprintf("test-%d.exe", i)
+		var task *Task
+		if i == 5 {
+			task, _, err = m.addTaskWithModule(link, name, root, nil, "", 0, Aria2Opts{}, "")
+		} else {
+			if i == 4 {
+				link = "https://example.com/update/module"
+			}
+			task, _, err = m.addUpdateTask(link, name, root, Aria2Opts{})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		task.Status = status
+		task.Revision += 100
+		tasks = append(tasks, task)
+	}
+	store, err := openRecordStore(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.InsertBatch(tasks); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	payload := filepath.Join(tasks[2].Folder, tasks[2].OutputName)
+	if err := os.MkdirAll(tasks[2].Folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(payload, []byte("partial"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m.Stop()
+	for range 2 {
+		loaded, err := NewManager("unused", root, database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, task := range tasks {
+			want := statuses[i]
+			if i < 3 {
+				want = StatusError
+			}
+			got, found := loaded.GetTask(task.ID)
+			if !found || got.Status != want || (i < 3 && !strings.Contains(got.Error, "Settings")) {
+				loaded.Stop()
+				t.Fatalf("task %d: restored unexpected state, want %s", i, want)
+			}
+		}
+		loaded.Stop()
+	}
+	if data, err := os.ReadFile(payload); err != nil || string(data) != "partial" {
+		t.Fatal("interrupted payload changed", err)
+	}
+}
 
 func TestUpdateWaitEndsOnRemovalCancellationOrEngineExit(t *testing.T) {
 	for _, reason := range []string{"removed", "canceled", "exited"} {

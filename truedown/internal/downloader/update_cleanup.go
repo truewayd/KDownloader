@@ -74,9 +74,12 @@ func (m *Manager) CleanupUpdateDownloads(directory, name, digest string, size in
 	}
 	m.mu.RLock()
 	for _, task := range m.tasks {
+		if !samePathName(task.OutputName, name) {
+			continue
+		}
 		relative, err := filepath.Rel(directory, task.Folder)
 		parts := strings.Split(relative, string(filepath.Separator))
-		if err == nil && len(parts) <= 2 && strings.HasPrefix(parts[0], "download-") && samePathName(task.OutputName, name) {
+		if err == nil && len(parts) <= 2 && strings.HasPrefix(parts[0], "download-") {
 			candidates[relative] = cloneTask(task)
 		}
 	}
