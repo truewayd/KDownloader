@@ -298,7 +298,7 @@ function renderWorkspaceNotice() {
       const name = ({ mediafire: "MediaFire", mega: "MEGA", dropbox: "Dropbox", "google-drive": "Google Drive" })[moduleUpdateState.id] || "解析";
       icon = moduleUpdateState.id === "mediafire" ? "cloud" : moduleUpdateState.id || "download";
       title = `${moduleUpdateState.phase === "installing" ? "安装" : "更新"} ${name} 模块`;
-      tooltip = title + "，查看详情";
+      tooltip = title + " · 查看详情";
       const moduleDownload = moduleUpdateState.download;
       if (moduleDownload) {
         const transfer = updateTransferInfo(moduleDownload);
@@ -316,19 +316,19 @@ function renderWorkspaceNotice() {
     } else if (trueDown.error || (error && !engine.error)) {
       title = "TrueDown 更新失败";
       tooltip = updateFailureMessage(trueDown.error || error);
-      workspaceNoticeCommand = { kind: "truedown", label: "重试 TrueDown 更新", icon: "retry" };
+      workspaceNoticeCommand = { kind: "truedown", product: "TrueDown", label: "重试 TrueDown 更新", icon: "retry" };
     } else if (engine.error) {
       title = "NEXT 更新失败";
       tooltip = updateFailureMessage(engine.error);
       workspaceNoticeTarget = "engine";
-      workspaceNoticeCommand = { kind: "next-engine", label: "重试 NEXT 更新", icon: "retry" };
+      workspaceNoticeCommand = { kind: "next-engine", product: "NEXT", label: "重试 NEXT 更新", icon: "retry" };
     } else if (moduleUpdateState?.error) {
       const name = ({ mediafire: "MediaFire", mega: "MEGA", dropbox: "Dropbox", "google-drive": "Google Drive" })[moduleUpdateState.id] || "解析";
       title = `${name} 更新失败`;
       tooltip = `${name} 模块更新失败，已保留原版本。`;
       icon = moduleUpdateState.id === "mediafire" ? "cloud" : moduleUpdateState.id || "download";
       workspaceNoticeTarget = "engine";
-      workspaceNoticeCommand = { kind: moduleUpdateState.id, label: `重试 ${name} 模块更新`, icon: "retry" };
+      workspaceNoticeCommand = { kind: moduleUpdateState.id, product: name, label: `重试 ${name} 模块更新`, icon: "retry" };
     } else if (engine.restartRequired) {
       title = "\u5185\u6838\u5df2\u5c31\u7eea";
       tooltip = engine.autoUpdate ? "\u961f\u5217\u7a7a\u95f2\u540e\u81ea\u52a8\u5207\u6362" : "\u524d\u5f80\u8bbe\u7f6e\u5e94\u7528\u66f4\u65b0";
@@ -337,7 +337,7 @@ function renderWorkspaceNotice() {
     } else if (trueDown.updateAvailable) {
       title = "\u53d1\u73b0\u65b0\u7248\u672c";
       tooltip = trueDown.availableVersion || "\u524d\u5f80\u8bbe\u7f6e\u66f4\u65b0";
-      workspaceNoticeCommand = { kind: "truedown", label: "安装 TrueDown 更新", icon: "download" };
+      workspaceNoticeCommand = { kind: "truedown", product: "TrueDown", label: "安装 TrueDown 更新", icon: "download" };
     }
   }
   if (!title) workspaceNoticeTarget = "tasks";
@@ -371,7 +371,8 @@ function renderWorkspaceNotice() {
   button.dataset.tooltip = tooltip || title;
   button.dataset.tooltipKind = card ? "card" : "label";
   KDComponents.setBusyState(button, restartingForUpdate);
-  button.setAttribute("aria-label", restartingForUpdate ? "\u6b63\u5728\u91cd\u542f\u66f4\u65b0" : title + (tooltip ? "\uff0c" + tooltip : ""));
+  const description = tooltip.includes(title) ? tooltip : [title, tooltip].filter(Boolean).join(" · ");
+  button.setAttribute("aria-label", restartingForUpdate ? "正在重启更新" : description);
   const statusIcon = button.querySelector(".icon");
   statusIcon.toggleAttribute("hidden", progress !== null);
   statusIcon.querySelector("use").setAttribute("href", "/icons.svg#icon-" + icon);
@@ -395,9 +396,9 @@ document.addEventListener("DOMContentLoaded", () => {
     if (["select-next", "select-stable"].includes(command.kind)) { await selectDownloadEngine(command.kind === "select-next" ? "next" : "stable"); return; }
     try {
       await requestUpdateOperation(command.kind);
-      showToast(`${command.label}已开始。`);
+      showToast(`已提交 ${command.product} 更新请求。`);
     } catch (error) {
-      showToast(`${command.label}失败：${error.message}`, "error");
+      showToast(`无法启动 ${command.product} 更新：${error.message}`, "error");
       scheduleSystemUpdateRefresh(true);
     }
   });

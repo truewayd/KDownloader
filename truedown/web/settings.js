@@ -375,7 +375,7 @@ async function saveDownloadSettings(event) {
       let acknowledgedRisk = false;
       if (settings.enabled && !trackerResearchSettings.enabled) {
         acknowledgedRisk = await confirmAction({
-          eyebrow: "Research only", title: "确认启用 Tracker 流量研究",
+          eyebrow: "仅供研究", title: "确认启用 Tracker 流量研究",
           message: "此功能仅限在你控制的 tracker 或测试环境中研究流量，不得用于欺骗、滥用或违反服务条款。继续即表示你理解并自行承担全部后果。",
           confirmLabel: "我理解，启用研究模块", danger: true,
         });
@@ -1463,6 +1463,38 @@ function renderUpdateCard(id, status, message, download, error) {
   details.hidden = !error;
 }
 
+function engineUpdateMessage(engine) {
+  const { t, format, language } = TrueDownI18n;
+  const { nextInstalledVersion: installed, nextRecommendedVersion: recommended, nextBlockedVersion: blocked } = engine;
+  const parts = [];
+  let showRecommendation = Boolean(recommended) && recommended !== blocked;
+  if (engine.restartRequired) {
+    const next = engine.preference === "next";
+    const selected = next ? (installed ? `NEXT v${installed}` : "NEXT") : t("内置稳定内核");
+    parts.push(format("已准备 {0}。", selected),
+      t(engine.autoUpdate ? "队列空闲后自动切换。" : "可手动选择内核以应用更新。"));
+    if (next && installed === recommended) showRecommendation = false;
+  } else if (engine.active === "next") {
+    if (showRecommendation && engine.activeVersion === recommended) {
+      parts.push(t("正在使用 TrueDown 推荐的 NEXT 版本。"));
+      showRecommendation = false;
+    }
+  } else if (engine.nextInstalled) {
+    if (showRecommendation && installed === recommended) {
+      parts.push(format("已安装 TrueDown 推荐的 NEXT v{0}。", installed));
+      showRecommendation = false;
+    } else {
+      parts.push(installed ? format("已安装 NEXT v{0}。", installed) : t("已安装 NEXT。"));
+    }
+  } else {
+    if (!engine.autoUpdateSupported) return t("NEXT 目前仅支持 Windows。");
+    parts.push(t("尚未安装 NEXT。"));
+  }
+  if (showRecommendation) parts.push(format("TrueDown 推荐使用 NEXT v{0}。", recommended));
+  if (blocked) parts.push(format("已暂停自动安装 v{0}，可手动恢复推荐版本。", blocked));
+  return parts.join(language === "en" ? " " : "");
+}
+
 function renderSystemUpdateState() {
   if (!systemUpdateState) return;
   renderWorkspaceNotice();
@@ -1481,7 +1513,7 @@ function renderSystemUpdateState() {
   } else if (trueDown.updateAvailable) {
     trueDownStatus = "有新版本可用。";
   } else if (trueDown.supported && trueDown.lastCheckedAt) {
-    trueDownStatus += ` 上次检查：${formatUpdateTime(trueDown.lastCheckedAt)}。`;
+    trueDownStatus += `上次检查：${formatUpdateTime(trueDown.lastCheckedAt)}。`;
   }
   if (busy === "truedown") trueDownStatus = "正在检查更新…";
   if (busy === "program-update") trueDownStatus = "正在重启更新";
@@ -1500,26 +1532,14 @@ function renderSystemUpdateState() {
   const activeLabel = engine.active === "next" ? "Aria2 Next" : "内置稳定版 aria2";
   renderBitTorrentIdentity({ engine: engine.active, engineVersion: engine.activeVersion });
   els.engineVersion.textContent = `${activeLabel}${engine.activeVersion ? ` v${engine.activeVersion}` : ""}`;
-  let engineStatus = "";
-  if (engine.restartRequired) {
-    const selected = engine.preference === "next"
-      ? `NEXT v${engine.nextInstalledVersion || "unknown"}` : "内置稳定内核";
-    engineStatus += ` 已准备 ${selected}。${engine.autoUpdate ? "队列空闲后自动切换。" : "可手动选择内核以应用更新。"}`;
-  } else if (engine.nextInstalled) {
-    if (engine.active !== "next") engineStatus = `已安装 NEXT v${engine.nextInstalledVersion}。`;
-  } else {
-    engineStatus += " 尚未安装 NEXT。";
-  }
-  if (engine.nextRecommendedVersion) engineStatus += ` TrueDown 推荐 v${engine.nextRecommendedVersion}。`;
-  if (engine.nextBlockedVersion) engineStatus += ` 已暂停自动安装 v${engine.nextBlockedVersion}，可手动恢复推荐版本。`;
-  if (engine.error) engineStatus = updateFailureMessage(engine.error);
+  let engineStatus = engine.error ? updateFailureMessage(engine.error) : engineUpdateMessage(engine);
   if (busy === "next-engine") engineStatus = "正在检查更新…";
   if (busy === "engine-switch") engineStatus = "正在保存任务状态并切换下载内核…";
   if (busy === "engine-recovery") engineStatus = "下载内核意外退出，正在自动恢复任务…";
   if (busy === "engine-reload") engineStatus = "内核自动恢复失败，正在重载 TrueDown…";
-  renderUpdateCard("engine-update-card", els.engineUpdateStatus, engineStatus.trim(),
+  renderUpdateCard("engine-update-card", els.engineUpdateStatus, engineStatus,
     busy === "next-engine" ? download : null, busy === "next-engine" ? "" : engine.error);
-  els.installNextEngineBtn.textContent = engine.error ? "重试更新" : engine.nextInstalled ? "使用推荐 NEXT" : "安装推荐 NEXT";
+  els.installNextEngineBtn.textContent = engine.error ? "重试更新" : engine.nextInstalled ? "检查 NEXT 更新" : "安装推荐版 NEXT";
   els.installNextEngineBtn.disabled = Boolean(busy) || !engine.autoUpdateSupported;
   const nextToggle = document.getElementById("auto-update-next");
   nextToggle.checked = engine.autoUpdate;
@@ -1576,7 +1596,7 @@ async function checkTrueDownUpdate() {
     const { trueDown } = systemUpdateState;
     if (trueDown.error) showToast(updateFailureMessage(trueDown.error), "error");
     else if (trueDown.restartRequired) showToast(trueDown.autoUpdate && !trueDown.manualRestartOnly ? "新版本已验证，任务空闲时自动重启更新。" : "新版本已验证，可手动重启更新。");
-    else if (trueDown.updateAvailable) showToast(`发现 ${trueDown.availableVersion || "新版本"}。`);
+    else if (trueDown.updateAvailable) showToast(trueDown.availableVersion ? `发现 ${trueDown.availableVersion}。` : "有新版本可用。");
     else showToast("当前已是最新版本。");
   } catch (error) {
     showToast(updateFailureMessage(error.message), "error");
@@ -1626,11 +1646,14 @@ async function restartForTrueDownUpdate() {
 }
 
 async function installNextEngine() {
-  const action = systemUpdateState?.engine.nextInstalled ? "更新" : "安装";
+  const { nextInstalled, nextRecommendedVersion } = systemUpdateState?.engine || {};
+  const version = nextRecommendedVersion ? ` v${nextRecommendedVersion}` : "";
   const confirmed = await confirmAction({
-    title: `手动${action} Aria2 Next`,
-    message: `安装推荐的 Aria2 Next${systemUpdateState?.engine.nextRecommendedVersion ? ` v${systemUpdateState.engine.nextRecommendedVersion}` : ""}。正在使用 NEXT 时，TrueDown 会保存任务进度并切换到新版本。`,
-    confirmLabel: `手动${action}`,
+    title: nextInstalled ? "手动更新 Aria2 Next" : "手动安装 Aria2 Next",
+    message: nextInstalled
+      ? `检查并按需安装推荐的 Aria2 Next${version}。如果正在使用 NEXT，切换版本前会保存任务进度。`
+      : `安装推荐的 Aria2 Next${version}？安装后可选择“使用 NEXT”切换内核。`,
+    confirmLabel: nextInstalled ? "检查并更新" : "安装",
   });
   if (!confirmed) return;
   setUpdateButtonBusy(els.installNextEngineBtn, true);
@@ -1650,7 +1673,7 @@ async function installNextEngine() {
         : "Aria2 Next 已验证并安装；需要时可选择“使用 NEXT”。",
     systemUpdateState.engine.error ? "error" : "success");
   } catch (error) {
-    showToast(`Aria2 Next ${action}失败：${error.message}`, "error");
+    showToast(nextInstalled ? `Aria2 Next 更新失败：${error.message}` : `Aria2 Next 安装失败：${error.message}`, "error");
     await reloadSystemUpdateStateQuietly();
   } finally {
     invalidateSettingRead("engine");

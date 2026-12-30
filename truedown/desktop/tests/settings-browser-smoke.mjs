@@ -331,7 +331,7 @@ try {
         await page.screenshot({ path: path.join(screenshots, `${name}-file-groups.png`) });
       }
       if (category === "engine") {
-        assert.match(await page.locator("#engine-update-status").textContent(), /推荐 v3\.0\.2/);
+        assert.equal(await page.locator("#engine-update-status").textContent(), "正在使用 TrueDown 推荐的 NEXT 版本。");
         const rollback = page.getByRole("button", { name: "回退到 v3.0.0" });
         assert.equal(await rollback.isVisible(), true);
         await rollback.evaluate(node => node.scrollIntoView({ block: "center" }));
@@ -683,6 +683,22 @@ try {
       systemUpdateState.trueDown.error = "Fixture check failed <b>下载中</b>";
       renderSystemUpdateState();
     });
+    const engineStatus = page.locator("#engine-update-status");
+    await page.evaluate(() => {
+      Object.assign(systemUpdateState.engine, { active: "stable", preference: "stable", activeVersion: "1.37.0",
+        nextInstalled: true, nextInstalledVersion: "3.1.1", nextRecommendedVersion: "3.1.1", nextBlockedVersion: "" });
+      renderSystemUpdateState();
+    });
+    assert.equal(await engineStatus.textContent(), "The recommended version of NEXT (v3.1.1) is installed.");
+    await page.evaluate(() => TrueDownI18n.setLanguage("zh-CN"));
+    assert.equal(await engineStatus.textContent(), "已安装 TrueDown 推荐的 NEXT v3.1.1。");
+    await page.evaluate(() => {
+      systemUpdateState.engine.nextInstalledVersion = "3.0.2";
+      renderSystemUpdateState();
+    });
+    assert.equal(await engineStatus.textContent(), "已安装 NEXT v3.0.2。TrueDown 推荐使用 NEXT v3.1.1。");
+    await page.evaluate(() => TrueDownI18n.setLanguage("en"));
+    assert.equal(await engineStatus.textContent(), "NEXT v3.0.2 installed. TrueDown recommends NEXT v3.1.1.");
     const updateDetails = page.locator("#truedown-update-card .update-diagnostics");
     assert.equal(await page.locator("#truedown-update-status").textContent(), "Update failed. Try again.");
     assert.equal(await page.locator("#check-truedown-update-btn").textContent(), "Retry update");

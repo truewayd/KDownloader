@@ -87,6 +87,42 @@ test('composed status sentences do not get swallowed by template placeholders',(
  assert.equal(api.t('当前使用 NEXT v3.0.8。 尚未安装 NEXT。',true),'Using NEXT v3.0.8. NEXT is not installed.');
  api.setLanguage('zh-CN');assert.equal(api.t(status,true),status);
 });
+test('update and task messages use complete phrases, including actions and errors', () => {
+ const {api}=runtime('en');
+ for (const [source, expected] of [
+   ['TrueDown 自动更新已关闭。', 'Automatic updates for TrueDown are off.'],
+   ['Aria2 Next 自动更新已启用。', 'Automatic updates for Aria2 Next are on.'],
+   ['MEGA 模块已启用。', 'MEGA module enabled.'],
+   ['Google Drive 模块已停用。', 'Google Drive module disabled.'],
+   ['更新 Google Drive 模块 · 查看详情', 'Updating the Google Drive module · View details'],
+   ['已提交 NEXT 更新请求。', 'NEXT update requested.'],
+   ['无法启动 MEGA 更新：offline', 'Could not start the MEGA update: offline'],
+   ['手动更新 Aria2 Next', 'Update Aria2 Next manually'],
+   ['Aria2 Next 更新失败：offline', 'Failed to update Aria2 Next: offline'],
+   ['本页设置未保存：offline', 'Could not save settings on this page: offline'],
+   ['应用更新', 'App update'],
+   ['暂停成功 1 项，失败 2 项；offline', 'Pause: 1 succeeded, 2 failed: offline'],
+   ['暂停中断（已处理 1 / 3 项）：offline；请检查任务状态后再操作。', 'Pause interrupted after processing 1 of 3: offline. Check task status before trying again.'],
+ ]) assert.equal(api.t(source,true), expected, source);
+});
+test('NEXT status distinguishes installed, active, pending and blocked versions', () => {
+ const {api,context}=runtime('en');
+ const source=readFileSync(new URL('settings.js',web),'utf8');
+ vm.runInContext(source.slice(source.indexOf('function engineUpdateMessage('),source.indexOf('function renderSystemUpdateState(')),context);
+ const engine = { active: 'stable', nextInstalled: true, nextInstalledVersion: '3.1.1', nextRecommendedVersion: '3.1.1', autoUpdateSupported: true };
+ const status = overrides => context.engineUpdateMessage({...engine, ...overrides});
+ assert.equal(status({}), 'The recommended version of NEXT (v3.1.1) is installed.');
+ assert.equal(status({active: 'next',activeVersion: '3.1.1'}), 'The recommended version of NEXT is active.');
+ assert.equal(status({restartRequired: true, preference: 'next', autoUpdate: true}), 'Ready: NEXT v3.1.1. Switches automatically when the queue is idle.');
+ assert.equal(status({nextInstalled: false}), 'NEXT is not installed. TrueDown recommends NEXT v3.1.1.');
+ assert.equal(status({nextInstalled: false, autoUpdateSupported: false}), 'NEXT is currently available only on Windows.');
+ assert.equal(status({nextInstalledVersion: '',nextRecommendedVersion: ''}), 'NEXT is installed.');
+ const rollback = {active: 'next',activeVersion: '3.0.2',nextInstalledVersion: '3.0.2',nextBlockedVersion: '3.1.1'};
+ assert.equal(status(rollback), 'Automatic installation of v3.1.1 is paused. You can install the recommended version manually.');
+ api.setLanguage('zh-CN');
+ assert.equal(status(rollback), '已暂停自动安装 v3.1.1，可手动恢复推荐版本。');
+ assert.equal(status({}), '已安装 TrueDown 推荐的 NEXT v3.1.1。');
+});
 test('task confirmations show the task ID or record count without protocol tokens', () => {
  const {api,context}=runtime('en');
  const source=readFileSync(new URL('app.js',web),'utf8');
