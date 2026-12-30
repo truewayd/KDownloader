@@ -449,26 +449,23 @@
   "cancelAction": {
     "message": "Cancel"
   },
-  "downloadActionDecorated": {
-    "message": "↓ Download"
-  },
   "statusFetching": {
     "message": "Fetching..."
   },
   "statusAllSent": {
-    "message": "✓ All sent"
+    "message": "All sent"
   },
-  "statusFailedDecorated": {
-    "message": "✗ Failed"
+  "statusFailed": {
+    "message": "Failed"
   },
-  "statusDownloadedDecorated": {
-    "message": "✓ Downloaded"
+  "statusDownloaded": {
+    "message": "Downloaded"
   },
   "statusPartial": {
     "message": "Partially downloaded"
   },
-  "statusAllDoneDecorated": {
-    "message": "✓ All done"
+  "statusAllDone": {
+    "message": "All done"
   },
   "statusNoFiles": {
     "message": "No files"
@@ -492,7 +489,7 @@
     "message": "Already downloaded"
   },
   "partiallyDownloadedTooltip": {
-    "message": "Partially downloaded; click to retry"
+    "message": "Retry the remaining downloads"
   },
   "clickToDownloadTooltip": {
     "message": "Click to download"
@@ -577,7 +574,7 @@
     "message": "Pawchive verification required"
   },
   "pawchiveCloudflareMessage": {
-    "message": "Open pawchive.pw, complete the Cloudflare verification, keep that tab open, and retry. If verification is already complete, Cloudflare may have blocked this network."
+    "message": "Complete the Cloudflare check at pawchive.pw, keep the tab open and retry."
   },
   "openPawchiveAction": {
     "message": "Open Pawchive"
@@ -609,10 +606,10 @@
     "message": "Backend check failed"
   },
   "flagSavedTooltip": {
-    "message": "Saved (click to unsave)"
+    "message": "Remove this creator from saved"
   },
   "flagNotSavedTooltip": {
-    "message": "Not saved (click to save)"
+    "message": "Save this creator"
   },
   "errorNoAck": {
     "message": "No ack"

@@ -612,7 +612,7 @@ test("Pawchive UI shares the default history source while preserving history-sta
   assert.match(pawActionsSource, /renderPostDownloadButton\(context, \{ container, parsed \}\)/);
   assert.match(pawActionsSource, /entries\.push\(\{ article, anchor, path, \.\.\.parsed \}\)/);
   assert.doesNotMatch(pawActionsSource, /source:\s*["']pawchive["']/);
-  assert.match(uiSource, /PARTIAL:[^\n]+icon: '!'/);
+  assert.match(uiSource, /PARTIAL:[^\n]+get\('statusPartial'\)/);
   assert.match(uiSource, /const downloaded = historyStatus === 'complete'/);
   assert.match(downloadSource, /function isPartialDownloadResult\(result\)/);
   assert.match(dbHandlersSource, /statuses,/);
@@ -645,7 +645,8 @@ test("creator history buttons keep empty and partial posts manually retryable", 
 
   vm.runInContext("configureCreatorDownloadButton(button, 'complete', () => {})", context);
   assert.equal(context.button.dataset.status, "SUCCESS");
-  assert.equal(context.button.textContent, "✓");
+  assert.equal(context.button.textContent, "");
+  assert.equal(context.button["aria-label"], "alreadyDownloadedTooltip");
   assert.equal(context.button.disabled, true);
 
   vm.runInContext("configureCreatorDownloadButton(button, 'empty', () => {})", context);
@@ -655,7 +656,8 @@ test("creator history buttons keep empty and partial posts manually retryable", 
 
   vm.runInContext("configureCreatorDownloadButton(button, 'partial', () => {})", context);
   assert.equal(context.button.dataset.status, "PARTIAL");
-  assert.equal(context.button.textContent, "!");
+  assert.equal(context.button.textContent, "");
+  assert.equal(context.button["aria-label"], "partiallyDownloadedTooltip");
   assert.equal(context.button.disabled, false);
   assert.equal(typeof context.button.onclick, "function");
 });

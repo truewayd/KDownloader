@@ -145,7 +145,7 @@ function renderDownloadResult(button, result, isCreatorPage) {
   }
 
   if (!result.success) {
-    const label = result.error ? `× ${result.error}` : KDI18n.get('statusFailedDecorated');
+    const label = result.error || KDI18n.get('statusFailed');
     console.error('[Content] downloadComplete error:', result.error || label);
     showTransientButtonStatus(button, 'ERROR', label, isCreatorPage);
     return;
@@ -155,7 +155,7 @@ function renderDownloadResult(button, result, isCreatorPage) {
     updateButtonStatus(
       button,
       'SUCCESS',
-      KDI18n.get('statusDownloadedDecorated'),
+      KDI18n.get('statusDownloaded'),
       isCreatorPage
     );
     button.disabled = true;
@@ -222,7 +222,7 @@ async function handleDownload(
         showTransientButtonStatus(
           button,
           'ERROR',
-          `× ${KDI18n.get('errorTimeout')}`,
+          KDI18n.get('errorTimeout'),
           isCreatorPage
         );
       },
@@ -244,7 +244,7 @@ async function handleDownload(
       },
     });
   } catch (error) {
-    showTransientButtonStatus(button, 'ERROR', `× ${getErrorMessage(error)}`, isCreatorPage);
+    showTransientButtonStatus(button, 'ERROR', getErrorMessage(error), isCreatorPage);
     return;
   }
 
@@ -268,7 +268,7 @@ async function handleDownload(
     showTransientButtonStatus(
       button,
       'ERROR',
-      `× ${getErrorMessage(error) || KDI18n.get('errorNoAck')}`,
+      getErrorMessage(error) || KDI18n.get('errorNoAck'),
       isCreatorPage
     );
     return;
@@ -282,7 +282,7 @@ async function handleDownload(
     showTransientButtonStatus(
       button,
       'ERROR',
-      KDI18n.get('statusFailedDecorated'),
+      KDI18n.get('statusFailed'),
       isCreatorPage
     );
     return;
@@ -324,7 +324,7 @@ function bindVisiblePageFetch(actions, creator, getEntries) {
       showTransientButtonStatus(
         btn,
         "ERROR",
-        `× ${boundedDisplayText(getErrorMessage(error), KDI18n.get("statusFailedDecorated"))}`,
+        boundedDisplayText(getErrorMessage(error), KDI18n.get("statusFailed")),
         false,
         KDI18n.get("pageFetchAction")
       );
@@ -335,7 +335,7 @@ function bindVisiblePageFetch(actions, creator, getEntries) {
       showTransientButtonStatus(
         btn,
         "SUCCESS",
-        KDI18n.get("statusAllDoneDecorated"),
+        KDI18n.get("statusAllDone"),
         false,
         KDI18n.get("pageFetchAction")
       );
@@ -407,16 +407,16 @@ async function runPageFetchWithProgress(options) {
     if (Number.isSafeInteger(result.totalCount) && result.totalCount >= 0) total = result.totalCount;
     if (Number.isSafeInteger(result.successCount) && result.successCount >= 0) successCount = result.successCount;
     if (result.error || (result.success === false && successCount === 0)) {
-      finish('ERROR', result.error ? `× ${result.error}` : KDI18n.get('statusFailedDecorated'), false);
+      finish('ERROR', result.error || KDI18n.get('statusFailed'), false);
       return;
     }
     if (total === 0) {
-      finish('SUCCESS', KDI18n.get('statusAllDoneDecorated'), false);
+      finish('SUCCESS', KDI18n.get('statusAllDone'), false);
       return;
     }
-    if (total && successCount === total) finish('SUCCESS', `✓ ${successCount}/${total}`, true);
-    else if (successCount > 0) finish('PARTIAL', `! ${successCount}/${total ?? '?'}`, false);
-    else finish('ERROR', KDI18n.get('statusFailedDecorated'), false);
+    if (total && successCount === total) finish('SUCCESS', `${successCount}/${total}`, true);
+    else if (successCount > 0) finish('PARTIAL', `${successCount}/${total ?? '?'}`, false);
+    else finish('ERROR', KDI18n.get('statusFailed'), false);
   };
 
   const onBatchMessage = (message, activeEntry) => {
@@ -425,7 +425,7 @@ async function runPageFetchWithProgress(options) {
     if (message.action !== 'downloadProgress' && message.action !== 'downloadComplete') return;
 
     if (message.error) {
-      finish('ERROR', `× ${message.error}`, false);
+      finish('ERROR', message.error, false);
       return;
     }
     activeEntry.resetWatchdog();
@@ -468,14 +468,14 @@ async function runPageFetchWithProgress(options) {
       button: btn,
       timeoutMs,
       onMessage: onBatchMessage,
-      onTimeout: () => finish('ERROR', `× ${KDI18n.get('errorTimeout')}`, false),
+      onTimeout: () => finish('ERROR', KDI18n.get('errorTimeout'), false),
       onCancel: () => {
         finished = true;
         updateButtonStatus(btn, 'IDLE', resetText, false);
       },
     });
   } catch (error) {
-    finish('ERROR', `× ${getErrorMessage(error)}`, false);
+    finish('ERROR', getErrorMessage(error), false);
     return;
   }
 
@@ -492,6 +492,6 @@ async function runPageFetchWithProgress(options) {
       updateButtonStatus(btn, 'SENDING', ackText, false);
     }
   } catch (error) {
-    finish('ERROR', `× ${getErrorMessage(error) || KDI18n.get('errorNoAck')}`, false);
+    finish('ERROR', getErrorMessage(error) || KDI18n.get('errorNoAck'), false);
   }
 }

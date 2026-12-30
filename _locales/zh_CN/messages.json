@@ -449,26 +449,23 @@
   "cancelAction": {
     "message": "取消"
   },
-  "downloadActionDecorated": {
-    "message": "↓ 下载"
-  },
   "statusFetching": {
     "message": "正在获取…"
   },
   "statusAllSent": {
-    "message": "✓ 已全部发送"
+    "message": "已全部发送"
   },
-  "statusFailedDecorated": {
-    "message": "✗ 失败"
+  "statusFailed": {
+    "message": "失败"
   },
-  "statusDownloadedDecorated": {
-    "message": "✓ 已下载"
+  "statusDownloaded": {
+    "message": "已下载"
   },
   "statusPartial": {
     "message": "部分下载完成"
   },
-  "statusAllDoneDecorated": {
-    "message": "✓ 全部完成"
+  "statusAllDone": {
+    "message": "全部完成"
   },
   "statusNoFiles": {
     "message": "没有文件"
@@ -492,7 +489,7 @@
     "message": "已下载"
   },
   "partiallyDownloadedTooltip": {
-    "message": "部分下载完成；点击重试"
+    "message": "已完成部分下载，点击重试。"
   },
   "clickToDownloadTooltip": {
     "message": "点击下载"
@@ -577,7 +574,7 @@
     "message": "需要完成 Pawchive 验证"
   },
   "pawchiveCloudflareMessage": {
-    "message": "请打开 pawchive.pw 完成 Cloudflare 验证，保持该标签页开启后重试。如果已经通过验证，当前网络可能仍被 Cloudflare 拦截。"
+    "message": "请在 pawchive.pw 完成 Cloudflare 验证，保持标签页打开后重试。"
   },
   "openPawchiveAction": {
     "message": "打开 Pawchive"
@@ -609,10 +606,10 @@
     "message": "后端检查失败"
   },
   "flagSavedTooltip": {
-    "message": "已保存（点击取消保存）"
+    "message": "取消保存此创作者"
   },
   "flagNotSavedTooltip": {
-    "message": "未保存（点击保存）"
+    "message": "保存此创作者"
   },
   "errorNoAck": {
     "message": "未收到确认"

@@ -10,12 +10,12 @@ const KD_OVERLAY_ACTION_SELECTOR = [
 ].join(', ');
 
 const BTN_STATUS = Object.freeze({
-  IDLE: { text: KDI18n.get('downloadActionDecorated'), icon: '↓', disabled: false },
-  SCANNING: { text: KDI18n.get('statusFetching'), icon: '↻', disabled: true },
-  SENDING: { text: KDI18n.get('statusSending'), icon: '↻', disabled: true },
-  PARTIAL: { text: KDI18n.get('statusPartial'), icon: '!', disabled: false },
-  SUCCESS: { text: KDI18n.get('statusAllSent'), icon: '✓', disabled: false },
-  ERROR: { text: KDI18n.get('statusFailedDecorated'), icon: '×', disabled: false },
+  IDLE: { text: KDI18n.get('downloadAction'), disabled: false },
+  SCANNING: { text: KDI18n.get('statusFetching'), disabled: true },
+  SENDING: { text: KDI18n.get('statusSending'), disabled: true },
+  PARTIAL: { text: KDI18n.get('statusPartial'), disabled: false },
+  SUCCESS: { text: KDI18n.get('statusAllSent'), disabled: false },
+  ERROR: { text: KDI18n.get('statusFailed'), disabled: false },
 });
 
 let kdButtonResetSequence = 0;
@@ -33,7 +33,7 @@ function boundedDisplayText(value, fallback = '') {
     : `${text.slice(0, MAX_BUTTON_TEXT_LENGTH - 1)}…`;
 }
 
-function updateButtonStatus(btn, statusKey, customText = null, isCreatorPage = false) {
+function updateButtonStatus(btn, statusKey, customText = null, isCreatorPage = false, locked = false) {
   const status = BTN_STATUS[statusKey];
   if (!status || !btn) return;
 
@@ -42,11 +42,12 @@ function updateButtonStatus(btn, statusKey, customText = null, isCreatorPage = f
   delete btn.dataset.kdResetToken;
   btn.dataset.kdStateVersion = String(++kdButtonStateSequence);
   if (btn.dataset.status !== statusKey) btn.dataset.status = statusKey;
-  if (btn.disabled !== status.disabled) btn.disabled = status.disabled;
+  const disabled = locked || status.disabled;
+  if (btn.disabled !== disabled) btn.disabled = disabled;
   KDComponents.setBusyState(btn, isBusy, { manageDisabled: false });
 
   if (isCreatorPage) {
-    if (btn.textContent !== status.icon) btn.textContent = status.icon;
+    if (btn.textContent !== "") btn.textContent = "";
     if (btn.title !== label) btn.title = label;
     if (btn.getAttribute?.('aria-label') !== label) btn.setAttribute('aria-label', label);
   } else if (btn.textContent !== label) {
@@ -145,9 +146,7 @@ function configureCreatorDownloadButton(button, historyStatus, onDownload) {
   const label = downloaded
     ? KDI18n.get('alreadyDownloadedTooltip')
     : (partial ? KDI18n.get('partiallyDownloadedTooltip') : KDI18n.get('clickToDownloadTooltip'));
-  updateButtonStatus(button, downloaded ? 'SUCCESS' : (partial ? 'PARTIAL' : 'IDLE'), label, true);
-  button.disabled = downloaded;
-  button.setAttribute('aria-disabled', String(downloaded));
+  updateButtonStatus(button, downloaded ? 'SUCCESS' : (partial ? 'PARTIAL' : 'IDLE'), label, true, downloaded);
   button.onclick = downloaded
     ? null
     : (event) => {
@@ -200,7 +199,7 @@ async function renderPostDownloadButton(context, options = {}) {
     if (!isRenderCurrent(context) || button.dataset.path !== path) return null;
     if (button.dataset.kdStateVersion !== stateVersion) return button;
     if (historyStatus === 'complete') {
-      updateButtonStatus(button, 'SUCCESS', KDI18n.get('statusDownloadedDecorated'), false);
+      updateButtonStatus(button, 'SUCCESS', KDI18n.get('statusDownloaded'), false);
       button.disabled = true;
       button.setAttribute('aria-disabled', 'true');
     } else if (historyStatus === 'partial') {

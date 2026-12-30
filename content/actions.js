@@ -77,7 +77,7 @@ function addDownloadAllButton() {
       showTransientButtonStatus(
         btn,
         "ERROR",
-        KDI18n.get("statusFailedDecorated"),
+        KDI18n.get("statusFailed"),
         false,
         KDI18n.get("pageFetchAction")
       );

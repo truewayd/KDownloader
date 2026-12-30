@@ -54,9 +54,9 @@ async function addPawWatchButton(context) {
   } catch (error) {
     if (isExtensionContextInvalidatedError(error)) throw error;
     if (!isRenderCurrent(context) || btn.dataset.kdWatchIdentity !== identity) return;
-    const message = boundedDisplayText(getErrorMessage(error), KDI18n.get("statusFailedDecorated"));
+    const message = boundedDisplayText(getErrorMessage(error), KDI18n.get("statusFailed"));
     btn.dataset.status = "ERROR";
-    btn.textContent = KDI18n.get("statusFailedDecorated");
+    btn.textContent = KDI18n.get("statusFailed");
     btn.title = message;
     btn.setAttribute("aria-label", message);
     btn.onclick = (event) => {
@@ -94,8 +94,8 @@ async function addPawWatchButton(context) {
       if (isExtensionContextInvalidatedError(error)) return;
       if (btn.dataset.kdWatchIdentity !== identity || btn.dataset.kdWatchOperation !== operationToken) return;
       btn.dataset.status = "ERROR";
-      btn.textContent = KDI18n.get("statusFailedDecorated");
-      btn.title = boundedDisplayText(getErrorMessage(error), KDI18n.get("statusFailedDecorated"));
+      btn.textContent = KDI18n.get("statusFailed");
+      btn.title = boundedDisplayText(getErrorMessage(error), KDI18n.get("statusFailed"));
       btn.setAttribute("aria-label", btn.title);
       const resetToken = `${operationToken}:reset`;
       btn.dataset.kdWatchReset = resetToken;

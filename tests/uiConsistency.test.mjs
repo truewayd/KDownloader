@@ -260,6 +260,39 @@ test("Watch exports use a bounded compact format that the importer can accept", 
   assert.match(importFunction, /file\.size > MAX_WATCH_IMPORT_FILE_BYTES/);
 });
 
+test("site actions keep a single decorative vector when their labels and states change", () => {
+  const doc = {
+    createElementNS(_, name) { return this.createElement(name); },
+    createElement(name) {
+      return {
+        name, ownerDocument: this, children: [], attrs: {},
+        setAttribute(key, value) { this.attrs[key] = value; },
+        appendChild(el) { this.children.push(el); },
+        append(...nodes) { this.children.push(...nodes); },
+        attachShadow() { return doc.createElement("shadow"); },
+      };
+    },
+  };
+  const source = sharedComponentsSource.match(/function attachActionContent\(control\) \{[\s\S]*?\n  \}/)[0];
+  const attach = vm.runInNewContext(`(${source})`);
+  const control = doc.createElement("button");
+  const label = attach(control);
+  label.textContent = "Download";
+  label.textContent = "1/2";
+  const [icon, text] = control.children;
+  assert.equal(text, label);
+  assert.equal(icon.name, "svg");
+  assert.equal(icon.attrs["aria-hidden"], "true");
+  assert.equal(icon.attrs.focusable, "false");
+  assert.equal(icon.children.length, 1);
+  assert.equal(icon.children[0].name, "path");
+  for (const status of ["PARTIAL", "SUCCESS", "ERROR"]) {
+    assert.ok(sharedComponentsSource.includes(`:host([data-status="${status}"]) path { d: path(`));
+  }
+  assert.match(sharedComponentsSource, /\[data-flag="true"\]\) \.action-icon \{[^}]*fill: currentColor/);
+  assert.doesNotMatch(contentUiSource, /status\.icon/);
+});
+
 test("sync progress uses committed Relay counts, unknown pull totals and Gist steps", () => {
   const context = vm.createContext({
     document: {}, KDI18n: { get: (key, args = []) => [key, ...args].join(" ") },
@@ -288,6 +321,9 @@ test("sync progress uses committed Relay counts, unknown pull totals and Gist st
   assert.equal(label.textContent, "syncPulling 10");
   render({ enabled: true, error: "auth", more: true });
   assert.equal(root["aria-hidden"], "true");
+  render({ enabled: true, error: "network", running: true, pending: 1 });
+  assert.equal(root["aria-hidden"], "false");
+  assert.equal(label.textContent, "syncSending 0 1 0");
   render({ gistStage: "upload" });
   assert.equal(root["aria-hidden"], "false");
   assert.match(label.textContent, /2\/3.*syncUpload/);

@@ -105,6 +105,29 @@
     :host([data-status="SCANNING"]) button,
     :host([data-status="SENDING"]) button { cursor: progress; }
 
+    .action-icon {
+      flex: 0 0 auto;
+      width: 16px;
+      height: 16px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      pointer-events: none;
+    }
+    .action-icon path { d: path("M12 3V15M7 10L12 15L17 10M4 15V19Q4 21 6 21H18Q20 21 20 19V15"); }
+    :host([data-kd-watch]) path { d: path("M4 12H20M12 4V20"); }
+    :host([data-watched="true"]) path { d: path("M4 12H20"); }
+    :host([data-status="SUCCESS"]) path { d: path("M4 12L10 18L20 6"); }
+    :host([data-status="PARTIAL"]) path { d: path("M12 3L22 20H2ZM12 9V13M12 16V16.1"); }
+    :host([data-status="ERROR"]) path { d: path("M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12ZM12 7V12M12 16V16.1"); }
+    :host([data-status="SCANNING"]) .action-icon,
+    :host([data-status="SENDING"]) .action-icon,
+    :host([variant="flag"][aria-busy="true"]) .action-icon,
+    button span:empty { display: none; }
+
+    :host([variant="flag"][aria-busy="true"]) button::before,
     :host([data-status="SCANNING"]) button::before,
     :host([data-status="SENDING"]) button::before {
       content: "";
@@ -205,10 +228,8 @@
       color: var(--kd-content-error-text);
     }
 
-    :host([variant="creator"][data-status="SCANNING"]) button,
-    :host([variant="creator"][data-status="SENDING"]) button {
-      font-size: 0;
-    }
+    :host([variant="creator"]) .action-icon { width: 20px; height: 20px; }
+    :host([variant="creator"][data-status="SUCCESS"]) button:disabled { opacity: 1; }
 
     :host([variant="creator"][data-status="SCANNING"]) button::before,
     :host([variant="creator"][data-status="SENDING"]) button::before {
@@ -221,20 +242,14 @@
       height: 36px;
     }
 
-    :host([variant="flag"]) button::before {
-      content: "";
-      width: 12px;
-      height: 12px;
-      border: 2px solid color-mix(in srgb, var(--kd-content-success) 78%, var(--kd-content-accent-text));
-      border-radius: 50%;
-      background: var(--kd-content-success);
-      box-shadow: 0 0 0 2px color-mix(in srgb, var(--kd-content-success) 18%, transparent);
+    :host([variant="flag"]) .action-icon { width: 18px; height: 18px; }
+    :host([variant="flag"]) path {
+      d: path("M5 21V5Q5 3 7 3H17Q19 3 19 5V21L12 16Z");
     }
 
-    :host([variant="flag"][data-flag="true"]) button::before {
-      border-color: color-mix(in srgb, var(--kd-content-error) 78%, var(--kd-content-accent-text));
-      background: var(--kd-content-error);
-      box-shadow: 0 0 0 2px color-mix(in srgb, var(--kd-content-error) 18%, transparent);
+    :host([variant="flag"][data-flag="true"]) .action-icon {
+      color: var(--kd-content-focus);
+      fill: currentColor;
     }
 
     :host(.kd-coomerfans-post-button) { width: fit-content; margin-top: 8px; }
@@ -265,19 +280,12 @@
 
     @media (forced-colors: active) {
       button { border: 1px solid ButtonText; }
-      :host([variant="flag"]) button::before {
-        forced-color-adjust: none;
-        border-color: ButtonText;
-        background: Canvas;
-        box-shadow: none;
-      }
-      :host([variant="flag"][data-flag="true"]) button::before {
-        border-color: Highlight;
-        background: Highlight;
-      }
+      .action-icon { forced-color-adjust: none; color: ButtonText; }
+      :host([variant="flag"][data-flag="true"]) .action-icon { color: Highlight; }
     }
     @media (prefers-reduced-motion: reduce) {
       button { transition-duration: 1ms !important; }
+      :host([variant="flag"][aria-busy="true"]) button::before,
       :host([data-status="SCANNING"]) button::before,
       :host([data-status="SENDING"]) button::before {
         animation-duration: 1ms !important;
@@ -418,6 +426,21 @@
     root.appendChild(style);
   }
 
+  // Keep site actions self-contained. An external sprite would cross origins
+  // from the host document and depend on each site's resource policy.
+  function attachActionContent(control) {
+    const doc = control.ownerDocument;
+    const icon = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+    icon.setAttribute("class", "action-icon");
+    icon.setAttribute("viewBox", "0 0 24 24");
+    icon.setAttribute("aria-hidden", "true");
+    icon.setAttribute("focusable", "false");
+    icon.appendChild(doc.createElementNS("http://www.w3.org/2000/svg", "path"));
+    const label = doc.createElement("span");
+    control.append(icon, label);
+    return label;
+  }
+
   function initializeManualActionElement(element) {
     let root = element.shadowRoot;
     if (!root) root = element.attachShadow({ mode: "open", delegatesFocus: true });
@@ -431,6 +454,7 @@
 
     if (manualActionControls.get(element) === control) return control;
     manualActionControls.set(element, control);
+    const label = attachActionContent(control);
     const nativeGetAttribute = element.getAttribute.bind(element);
     const nativeSetAttribute = element.setAttribute.bind(element);
     const nativeRemoveAttribute = element.removeAttribute.bind(element);
@@ -478,8 +502,8 @@
       },
       textContent: {
         configurable: true,
-        get: () => control.textContent || "",
-        set: (value) => { control.textContent = String(value ?? ""); },
+        get: () => label.textContent || "",
+        set: (value) => { label.textContent = String(value ?? ""); },
       },
       focus: {
         configurable: true,
@@ -745,6 +769,7 @@
       appendStyle(root, CONTENT_COMPONENT_STYLES, "action");
       this.control = document.createElement("button");
       this.control.type = "button";
+      this.label = attachActionContent(this.control);
       root.appendChild(this.control);
     }
 
@@ -802,9 +827,9 @@
     set disabled(value) { this.toggleAttribute("disabled", Boolean(value)); }
     get type() { return this.control?.type || "button"; }
     set type(value) { this.setAttribute("type", value || "button"); }
-    get textContent() { return this.control?.textContent || ""; }
+    get textContent() { return this.label?.textContent || ""; }
     set textContent(value) {
-      if (this.control) this.control.textContent = String(value ?? "");
+      if (this.label) this.label.textContent = String(value ?? "");
     }
     focus(options) { this.control?.focus(options); }
     click() { this.control?.click(); }
