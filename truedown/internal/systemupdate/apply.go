@@ -47,19 +47,39 @@ func (m *Manager) discardPendingUpdate(pending *pendingAppUpdate, updateErr erro
 		m.lastError = fmt.Sprintf("persist update failure: %v", persistErr)
 		return fmt.Errorf("persist update failure: %w", persistErr)
 	}
+	m.applyRetry = automaticApplyRetry{}
+	if m.lastErrorScope == "truedown" {
+		m.lastError = ""
+		m.lastErrorScope = ""
+	}
 	return nil
 }
 
-func (m *Manager) recordUpdateError(updateErr error) {
-	if updateErr == nil {
-		return
-	}
+type automaticApplyRetry struct {
+	stage *pendingAppUpdate
+	delay time.Duration
+	at    time.Time
+}
+
+func (m *Manager) scheduleApplyRetry(stage *pendingAppUpdate, updateErr error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// A failed verification may already have retired this stage.
+	if m.state.PendingUpdate != stage || m.busy != "" || m.applyLaunched || !m.state.AutoUpdateTrueDown {
+		return
+	}
+	delay := time.Minute
+	if m.applyRetry.stage == stage {
+		delay = min(2*m.applyRetry.delay, 15*time.Minute)
+	}
+	m.applyRetry = automaticApplyRetry{stage: stage, delay: delay, at: m.now().UTC().Add(delay)}
 	m.lastError = truncate(updateErr.Error(), 1024)
 	m.lastErrorScope = "truedown"
-	m.state.LastUpdateError = m.lastError
-	_ = m.persistLocked()
+	if m.state.LastUpdateError != m.lastError {
+		next := m.state
+		next.LastUpdateError = m.lastError
+		_ = m.persistStateLocked(next)
+	}
 }
 
 func (m *Manager) pendingUpdatePath(pending *pendingAppUpdate) (string, error) {

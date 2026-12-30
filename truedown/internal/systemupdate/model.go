@@ -90,6 +90,8 @@ type TrueDownStatus struct {
 	PendingBuild             int64      `json:"pendingBuild,omitempty"`
 	RestartRequired          bool       `json:"restartRequired"`
 	RestartNeedsConfirmation bool       `json:"restartNeedsConfirmation"`
+	ManualRestartOnly        bool       `json:"manualRestartOnly,omitempty"`
+	RestartRetryAt           *time.Time `json:"restartRetryAt,omitempty"`
 	LastCheckedAt            *time.Time `json:"lastCheckedAt,omitempty"`
 }
 
@@ -141,6 +143,9 @@ type pendingAppUpdate struct {
 	File        string       `json:"file"`
 	SHA256      string       `json:"sha256"`
 	NativeFiles []nativeFile `json:"nativeFiles,omitempty"`
+
+	// Display hint only. The automatic restart path always rechecks the guard.
+	manualRestartOnly bool
 }
 
 type persistedState struct {
@@ -238,6 +243,7 @@ type Manager struct {
 	restart                func() error
 	restartWithMode        func(bool) error
 	applyLaunched          bool
+	applyRetry             automaticApplyRetry
 	prunedNativeState      bool
 	wakeAutomatic          chan struct{}
 	checkNextAutomatically func(context.Context)
@@ -515,6 +521,11 @@ func (m *Manager) snapshotLocked() Snapshot {
 		status.TrueDown.PendingVersion = pending.Version
 		status.TrueDown.PendingBuild = pending.Build
 		status.TrueDown.RestartRequired = true
+		status.TrueDown.ManualRestartOnly = pending.manualRestartOnly
+		if m.state.AutoUpdateTrueDown && m.applyRetry.stage == pending && !m.applyLaunched {
+			retryAt := m.applyRetry.at
+			status.TrueDown.RestartRetryAt = &retryAt
+		}
 	}
 	if next := m.state.NextEngine; next != nil {
 		status.Engine.NextInstalled = true
@@ -566,9 +577,13 @@ func (m *Manager) SetSettings(settings Settings) (Snapshot, error) {
 			next.NextLastCheckedAt = time.Time{}
 		}
 	}
-	wake := next.AutoUpdateTrueDown && !m.state.AutoUpdateTrueDown || next.AutoUpdateNext && !m.state.AutoUpdateNext
+	programChanged := next.AutoUpdateTrueDown != m.state.AutoUpdateTrueDown
+	wake := next.AutoUpdateTrueDown && programChanged || next.AutoUpdateNext && !m.state.AutoUpdateNext
 	if err := m.persistStateLocked(next); err != nil {
 		return Snapshot{}, err
+	}
+	if programChanged {
+		m.applyRetry = automaticApplyRetry{}
 	}
 	if wake {
 		select {
@@ -619,7 +634,7 @@ func (m *Manager) RequestRestart() error {
 	return m.requestRestart(false)
 }
 
-func (m *Manager) requestRestart(automatic bool) error {
+func (m *Manager) requestRestart(automatic bool) (restartErr error) {
 	m.applyMu.Lock()
 	defer m.applyMu.Unlock()
 	if m.programUpdatesDisabled {
@@ -637,11 +652,20 @@ func (m *Manager) requestRestart(automatic bool) error {
 	pending := m.state.PendingUpdate
 	restart := m.restart
 	restartWithMode := m.restartWithMode
+	retry := m.applyRetry
 	m.mu.RUnlock()
 	if pending == nil || pending.Build <= m.currentBuild {
 		return fmt.Errorf("no staged TrueDown update is ready")
 	}
 	if automatic {
+		if retry.stage == pending && m.now().Before(retry.at) {
+			return nil
+		}
+		defer func() {
+			if restartErr != nil {
+				m.scheduleApplyRetry(pending, restartErr)
+			}
+		}()
 		failed, err := m.isFailedBuild(pending.Build)
 		if failed || err != nil {
 			return err
@@ -702,6 +726,9 @@ func (m *Manager) finish(err error) {
 		m.state.NextUpdateError = message
 	} else {
 		m.state.LastUpdateError = message
+		if err == nil {
+			m.applyRetry = automaticApplyRetry{}
+		}
 	}
 	if persistErr := m.persistLocked(); persistErr != nil {
 		m.lastError = firstNonEmpty(m.lastError, fmt.Sprintf("persist update result: %v", persistErr))
@@ -888,6 +915,9 @@ func (m *Manager) loadState() error {
 			}
 		}
 		m.prunedNativeState = state.PendingUpdate == nil
+		if !m.prunedNativeState {
+			pending.manualRestartOnly, _ = m.isFailedBuild(pending.Build)
+		}
 	}
 	m.state = state
 	return nil

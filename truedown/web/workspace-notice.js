@@ -308,11 +308,11 @@ function renderWorkspaceNotice() {
         workspaceNoticeCommand = transferCommand(moduleDownload, moduleUpdateState.id);
       }
     } else if (trueDown.restartRequired) {
-      title = "\u91cd\u542f\u66f4\u65b0";
-      tooltip = (trueDown.pendingVersion || "build " + trueDown.pendingBuild) + " \u5df2\u5c31\u7eea" + (trueDown.autoUpdate ? " \u00b7 \u7a7a\u95f2\u65f6\u81ea\u52a8\u91cd\u542f" : "");
+      title = trueDown.restartRetryAt ? "重启失败" : "重启更新";
+      tooltip = (trueDown.pendingVersion || "build " + trueDown.pendingBuild) + " · " + TrueDownI18n.t(pendingRestartStatus(trueDown), true);
       icon = "refresh";
       workspaceNoticeTarget = "restart";
-      workspaceNoticeCommand = { kind: "restart", label: "重启并安装 TrueDown 更新", icon: "refresh" };
+      workspaceNoticeCommand = { kind: "restart", label: trueDown.restartRetryAt ? "立即重启" : "重启并安装 TrueDown 更新", icon: "refresh" };
     } else if (trueDown.error || (error && !engine.error)) {
       title = "TrueDown 更新失败";
       tooltip = updateFailureMessage(trueDown.error || error);

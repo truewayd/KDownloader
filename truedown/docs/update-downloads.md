@@ -13,6 +13,13 @@ mean the update has been installed. Settings shows verification, installation
 and restart status. Program updates still require a numbered Windows desktop
 package; NEXT remains an optional Windows engine.
 
+When an automatic restart fails, Settings shows the earliest retry time.
+TrueDown waits 1, 2, 4, 8 and then 15 minutes between attempts and tries again
+when the queue is idle. Choose **Restart now** to try immediately, or
+**Check again** to verify the staged files and replace a damaged package.
+A build that rolled back needs a manual restart to try it again. Automatic
+updates remain available for newer builds.
+
 Update checks, manifests, checksums, signatures and package requests follow the
 saved proxy mode: system, a custom HTTP(S) proxy, or no proxy. Operational requests
 read the current choice for every request. System mode retains environment-proxy

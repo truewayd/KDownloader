@@ -518,9 +518,7 @@ func (m *Manager) tryAutomaticApply(canApply func() bool) {
 	if !m.HasPendingUpdate() || canApply == nil || !canApply() {
 		return
 	}
-	if err := m.requestRestart(true); err != nil {
-		m.recordUpdateError(err)
-	}
+	_ = m.requestRestart(true)
 }
 
 func (m *Manager) fetchJSON(ctx context.Context, rawURL string, maximum int64, target any) error {

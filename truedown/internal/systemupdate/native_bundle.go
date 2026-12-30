@@ -122,12 +122,19 @@ func (m *Manager) stageNativePayload(archivePath string, available *availableApp
 		SHA256: manifest.Asset.SHA256, Size: manifest.Asset.Size}); err != nil {
 		return err
 	}
+	manualRestartOnly, _ := m.isFailedBuild(available.Build)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	previous := m.state.PendingUpdate
 	next := m.state
-	next.PendingUpdate = &pendingAppUpdate{Version: available.Version, Build: available.Build,
-		File: filepath.Base(directory), SHA256: manifest.Asset.SHA256, NativeFiles: append([]nativeFile(nil), manifest.Files...)}
+	next.PendingUpdate = &pendingAppUpdate{
+		Version:           available.Version,
+		Build:             available.Build,
+		File:              filepath.Base(directory),
+		SHA256:            manifest.Asset.SHA256,
+		NativeFiles:       append([]nativeFile(nil), manifest.Files...),
+		manualRestartOnly: manualRestartOnly,
+	}
 	next.LastUpdateError = ""
 	if err := m.persistStateLocked(next); err != nil {
 		return err

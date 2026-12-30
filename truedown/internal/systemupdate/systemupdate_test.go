@@ -174,6 +174,85 @@ func TestAutomaticApplyHonorsSettingAndIdleState(t *testing.T) {
 	}
 }
 
+func TestAutomaticApplyBackoffBelongsToOneStage(t *testing.T) {
+	now := time.Date(2026, 1, 1, 1, 0, 0, 0, time.UTC)
+	m := &Manager{currentBuild: 1, statePath: filepath.Join(t.TempDir(), "truedown.updates.json"),
+		updatesDir: t.TempDir(), enginesDir: t.TempDir(),
+		now: func() time.Time { return now }, wakeAutomatic: make(chan struct{}, 1),
+		state: persistedState{AutoUpdateTrueDown: true, PendingUpdate: &pendingAppUpdate{Build: 2}}}
+	idle := func() bool { return true }
+	automatic, manual := 0, 0
+	m.SetRestartHandler(func(auto bool) error {
+		if auto {
+			automatic++
+			return errors.New("update file is in use")
+		}
+		manual++
+		return nil
+	})
+	for i, minutes := range []int{1, 2, 4, 8, 15, 15} {
+		m.tryAutomaticApply(idle)
+		state := m.Snapshot()
+		at := now.Add(time.Duration(minutes) * time.Minute)
+		if state.TrueDown.RestartRetryAt == nil || !state.TrueDown.RestartRetryAt.Equal(at) ||
+			!state.TrueDown.RestartRequired || state.TrueDown.Error == "" || state.Engine.Error != "" || automatic != i+1 {
+			t.Fatalf("attempt %d: %+v, restarts=%d", i+1, state, automatic)
+		}
+		*state.TrueDown.RestartRetryAt = now
+		now = at.Add(-time.Second)
+		m.tryAutomaticApply(idle)
+		if automatic != i+1 {
+			t.Fatal("attempt before retry deadline")
+		}
+		if err := m.RequestRestart(); err != nil || manual != i+1 {
+			t.Fatal("automatic schedule blocked explicit restart", err)
+		}
+		now = at
+		m.tryAutomaticApply(func() bool { return false })
+		if automatic != i+1 {
+			t.Fatal("ignored busy queue")
+		}
+	}
+	m.state.PendingUpdate = &pendingAppUpdate{Build: 3}
+	now = now.Add(-time.Minute)
+	if m.Snapshot().TrueDown.RestartRetryAt != nil {
+		t.Fatal("an old stage delayed the next build")
+	}
+	m.tryAutomaticApply(idle)
+	if automatic != 7 || m.applyRetry.delay != time.Minute {
+		t.Fatal("new build did not start a fresh retry schedule")
+	}
+	for _, enable := range []bool{false, true} {
+		state, err := m.SetSettings(Settings{AutoUpdateTrueDown: &enable})
+		if err != nil || state.TrueDown.RestartRetryAt != nil {
+			t.Fatal("changing the automatic update preference retained a retry", err)
+		}
+	}
+	m.tryAutomaticApply(idle)
+	if automatic != 8 {
+		t.Fatal("re-enabling automatic updates did not allow an immediate retry")
+	}
+	if err := m.begin("truedown"); err != nil {
+		t.Fatal(err)
+	}
+	m.finish(nil)
+	if status := m.Snapshot().TrueDown; status.RestartRetryAt != nil || status.Error != "" {
+		t.Fatal("a successful recheck kept an old failure", status)
+	}
+	m.tryAutomaticApply(idle)
+	now = now.Add(time.Minute)
+	m.SetRestartHandler(func(bool) error {
+		if err := m.discardPendingUpdate(m.state.PendingUpdate, errors.New("download again")); err != nil {
+			t.Fatal(err)
+		}
+		return errors.New("retired")
+	})
+	m.tryAutomaticApply(idle)
+	if status := m.Snapshot().TrueDown; status.RestartRetryAt != nil || status.Error != "download again" {
+		t.Fatal("retired stage scheduled a retry", status)
+	}
+}
+
 func TestIndependentAutomaticDeadlinesAndBusyRestart(t *testing.T) {
 	now := time.Now().UTC()
 	checks := 0

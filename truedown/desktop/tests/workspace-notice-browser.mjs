@@ -416,9 +416,16 @@ try {
     await page.evaluate(() => scheduleSystemUpdateRefresh(true));
     await page.waitForFunction(() => workspaceNoticeTarget === "engine");
     assert.equal(await page.locator("#workspace-notice-progress").getAttribute("aria-valuenow"), null, "unknown totals use indeterminate progress");
+    state = { ...idle, trueDown: { ...idle.trueDown, restartRequired: true, restartNeedsConfirmation: true, pendingVersion: "1.2.3",
+      autoUpdate: true, restartRetryAt: new Date(Date.now() + 60000).toISOString(), error: "update file in use" } };
+    await page.evaluate(() => scheduleSystemUpdateRefresh(true));
+    await page.waitForFunction(() => document.getElementById("workspace-notice-title").textContent === "重启失败");
+    assert.equal(await page.locator("#workspace-notice-command").getAttribute("aria-label"), "立即重启");
+    assert.match(await page.locator("#workspace-notice-action").getAttribute("data-tooltip"), /队列空闲时会重试/);
+    await page.screenshot({ path: path.join(screenshots, `${colorScheme}-restart-retry.png`) });
     state = { ...idle, trueDown: { ...idle.trueDown, restartRequired: true, restartNeedsConfirmation: true, pendingVersion: "1.2.3" } };
     await page.evaluate(() => scheduleSystemUpdateRefresh(true));
-    await page.waitForFunction(() => workspaceNoticeTarget === "restart");
+    await page.waitForFunction(() => workspaceNoticeTarget === "restart" && !systemUpdateState.trueDown.restartRetryAt);
     await page.screenshot({ path: path.join(screenshots, `${colorScheme}-restart.png`) });
     const beforeRestart = restarts;
     await page.evaluate(() => { systemUpdateState.trueDown.restartNeedsConfirmation = false; });

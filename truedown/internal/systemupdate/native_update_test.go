@@ -21,7 +21,7 @@ func TestNativeReleaseBindsEveryComponentToTheArchiveAndPlatform(t *testing.T) {
 	var archive bytes.Buffer
 	data, files := makeInstallerFixture(t, 2)
 	archive.Write(data)
-	for _, mutation := range []string{"valid", "legacy-schema", "wrong-platform", "wrong-protocol", "archive-hash", "missing-cli"} {
+	for _, mutation := range []string{"valid", "retry-rollback", "legacy-schema", "wrong-platform", "wrong-protocol", "archive-hash", "missing-cli"} {
 		t.Run(mutation, func(t *testing.T) {
 			root := t.TempDir()
 			manifest := updateManifest{SchemaVersion: 3, Product: "TrueDown", Repository: "truewayd/KDownloader", Version: "truedown-build-2", Build: 2,
@@ -56,13 +56,25 @@ func TestNativeReleaseBindsEveryComponentToTheArchiveAndPlatform(t *testing.T) {
 			manager := &Manager{client: server.Client(), nativeExecutable: filepath.Join(root, "TrueDown.exe"), updatesDir: filepath.Join(root, "updates"), statePath: filepath.Join(root, "truedown.updates.json"),
 				allowInsecureLoopback: true, trueDownReleasesURL: server.URL, currentBuild: 1, state: persistedState{SchemaVersion: 1, EnginePreference: EngineStable}}
 			available := &availableAppUpdate{Version: manifest.Version, Build: 2, ManifestURL: server.URL + "/manifest", ManifestSize: int64(len(data)), ArchiveURL: server.URL + "/archive", ArchiveSize: int64(archive.Len()), ArchiveName: manifest.Asset.Name}
+			manual := mutation == "retry-rollback"
+			if manual {
+				if err := os.WriteFile(failedBuildPath(manager.statePath), []byte("2\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			err = manager.stageTrueDown(context.Background(), available)
-			if mutation == "valid" {
+			if mutation == "valid" || manual {
 				if err != nil {
 					t.Fatal(err)
 				}
 				if manager.state.PendingUpdate == nil || len(manager.state.PendingUpdate.NativeFiles) != len(nativeNames) {
 					t.Fatal("complete native stage was not persisted")
+				}
+				if manager.Snapshot().TrueDown.ManualRestartOnly != manual {
+					t.Fatal("restart hint did not match the rollback guard")
+				}
+				if err := manager.loadState(); err != nil || manager.Snapshot().TrueDown.ManualRestartOnly != manual {
+					t.Fatal("restart hint did not survive reloading a stage", err)
 				}
 			} else if err == nil || manager.state.PendingUpdate != nil {
 				t.Fatalf("invalid release was staged: %v", err)

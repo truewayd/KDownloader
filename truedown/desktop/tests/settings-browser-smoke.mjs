@@ -714,6 +714,31 @@ try {
     });
     assert.equal(await page.locator("#engine-update-card progress").getAttribute("value"), "50");
     assert.equal(await updateDetails.locator("pre").isVisible(), true, "other progress preserves expanded error details");
+    await page.evaluate(() => {
+      systemUpdateState.busy = "";
+      systemUpdateState.download = null;
+      Object.assign(systemUpdateState.trueDown, { error: "update file in use", autoUpdate: true, restartRequired: true, pendingBuild: 43,
+        restartRetryAt: new Date(Date.now() + 60000).toISOString() });
+      renderSystemUpdateState();
+    });
+    assert.match(await page.locator("#truedown-update-status").textContent(), /^Automatic restart failed\. TrueDown will retry when idle after /);
+    assert.equal(await page.locator("#check-truedown-update-btn").textContent(), "Check again");
+    assert.equal(await page.locator("#restart-truedown-update-btn").textContent(), "Restart now");
+    for (const action of ["check", "restart"]) {
+      const button = page.locator(`#${action}-truedown-update-btn`);
+      assert.equal(await button.isVisible(), true);
+      assert.equal(await button.isEnabled(), true);
+    }
+    assert.equal(await page.locator("#truedown-update-card").evaluate(el => el.scrollWidth <= el.clientWidth), true);
+    await page.screenshot({ path: path.join(screenshots, `${name}-update-retry-en.png`), animations: "disabled" });
+    await page.evaluate(() => {
+      systemUpdateState = normalizeSystemUpdateState({ ...systemUpdateState, trueDown: {
+        ...systemUpdateState.trueDown, error: "", restartRetryAt: "", manualRestartOnly: true,
+      } });
+      renderSystemUpdateState();
+    });
+    assert.match(await page.locator("#truedown-update-status").textContent(), /rolled back this build.*Restart manually/);
+    assert.equal(await page.locator("#restart-truedown-update-btn").isEnabled(), true);
     await page.evaluate(async () => { await loadSystemUpdateState(); scheduleSystemUpdateRefresh(); });
     for (const category of ['general', 'files', 'application', 'engine', 'experimental']) {
       await openSettingsCategory(category);

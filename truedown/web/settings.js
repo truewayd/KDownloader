@@ -1388,6 +1388,8 @@ function normalizeSystemUpdateState(value) {
       pendingBuild: boundedInt(trueDown.pendingBuild, 0, Number.MAX_SAFE_INTEGER, 0),
       restartRequired: trueDown.restartRequired === true,
       restartNeedsConfirmation: trueDown.restartNeedsConfirmation !== false,
+      manualRestartOnly: trueDown.manualRestartOnly === true,
+      restartRetryAt: stringValue(trueDown.restartRetryAt),
       lastCheckedAt: stringValue(trueDown.lastCheckedAt),
     },
     engine: {
@@ -1424,6 +1426,15 @@ function updateFailureMessage(error) {
   if (/HTTP (429|403)/.test(error)) return "更新服务暂时限制了请求，请稍后重试。";
   if (/timeout|deadline exceeded|check .*release|connection|HTTP 5\d\d/i.test(error)) return "连接更新服务失败，请检查网络或代理后重试。";
   return "更新失败，请重试。";
+}
+
+function pendingRestartStatus(update) {
+  if (update.manualRestartOnly) return "此版本上次安装后已回滚。手动重启可再次安装。";
+  if (update.autoUpdate && update.restartRetryAt && Number.isFinite(Date.parse(update.restartRetryAt))) {
+    return `自动重启失败。${formatUpdateTime(update.restartRetryAt)} 后，队列空闲时会重试。`;
+  }
+  if (update.error) return "更新包已保留，可重新检查或重启安装。";
+  return update.autoUpdate ? "更新已就绪，队列空闲时自动重启。" : "更新已就绪，重启后生效。";
 }
 
 function renderUpdateCard(id, status, message, download, error) {
@@ -1464,7 +1475,7 @@ function renderSystemUpdateState() {
     ? (trueDown.lastCheckedAt ? "当前已是最新版本。" : "尚未检查更新。")
     : "自动更新适用于 Windows 正式桌面安装包。";
   if (trueDown.restartRequired) {
-    trueDownStatus = trueDown.autoUpdate ? "更新已就绪，队列空闲时自动重启。" : "更新已就绪，重启后生效。";
+    trueDownStatus = pendingRestartStatus(trueDown);
   } else if (trueDown.error) {
     trueDownStatus = updateFailureMessage(trueDown.error);
   } else if (trueDown.updateAvailable) {
@@ -1478,11 +1489,11 @@ function renderSystemUpdateState() {
     busy === "truedown" ? download : null, busy === "truedown" ? "" : trueDown.error);
   els.autoUpdateTruedown.checked = trueDown.autoUpdate;
   els.autoUpdateTruedown.disabled = !trueDown.supported || Boolean(busy);
-  els.checkTruedownUpdateBtn.hidden = trueDown.restartRequired;
-  els.checkTruedownUpdateBtn.textContent = trueDown.error ? "重试更新" : "检查更新";
-  els.checkTruedownUpdateBtn.disabled = !trueDown.supported || Boolean(busy);
+  els.checkTruedownUpdateBtn.textContent = trueDown.restartRequired ? "重新检查" : trueDown.error ? "重试更新" : "检查更新";
+  els.checkTruedownUpdateBtn.disabled = !trueDown.supported || Boolean(busy) || restartingForUpdate || restartConfirmationPending;
   KDComponents.setBusyState(els.checkTruedownUpdateBtn, busy === "truedown", { manageDisabled: false });
   els.restartTruedownUpdateBtn.hidden = !trueDown.restartRequired;
+  els.restartTruedownUpdateBtn.textContent = trueDown.restartRetryAt ? "立即重启" : "重启并更新";
   els.restartTruedownUpdateBtn.disabled = Boolean(busy) || restartingForUpdate || restartConfirmationPending;
   KDComponents.setBusyState(els.restartTruedownUpdateBtn, restartingForUpdate || restartConfirmationPending, { manageDisabled: false });
 
@@ -1563,12 +1574,12 @@ async function checkTrueDownUpdate() {
     renderSystemUpdateState();
     if (systemUpdateState.busy === "truedown") return;
     const { trueDown } = systemUpdateState;
-    if (trueDown.error) showToast(`检查 TrueDown 更新失败：${trueDown.error}`, "error");
-    else if (trueDown.restartRequired) showToast(trueDown.autoUpdate ? "新版本已验证，任务空闲时自动重启更新。" : "新版本已验证，可手动重启更新。");
+    if (trueDown.error) showToast(updateFailureMessage(trueDown.error), "error");
+    else if (trueDown.restartRequired) showToast(trueDown.autoUpdate && !trueDown.manualRestartOnly ? "新版本已验证，任务空闲时自动重启更新。" : "新版本已验证，可手动重启更新。");
     else if (trueDown.updateAvailable) showToast(`发现 ${trueDown.availableVersion || "新版本"}。`);
     else showToast("当前已是最新版本。");
   } catch (error) {
-    showToast(`检查 TrueDown 更新失败：${error.message}`, "error");
+    showToast(updateFailureMessage(error.message), "error");
     await reloadSystemUpdateStateQuietly();
   } finally {
     invalidateSettingRead("engine");
