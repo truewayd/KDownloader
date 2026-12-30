@@ -45,13 +45,15 @@ KDownloader 是一个零运行时依赖的 Chrome Manifest V3 扩展，用于发
 | GitHub Gist | 在设置或弹窗中手动上传、下载。首次上传可留空 ID，后续上传会覆盖该快照。 | 明文历史 |
 | [Relay](#relay) | 连接时、下载后及每隔 5 分钟自动补充缺失的帖子。 | 加密记录和不透明的帖子标识 |
 
-设置页和弹窗会显示 Gist 当前步骤或 Relay 已处理条数。云端总量未知时，进度条显示活动状态和已接收条数。导入遇到已有帖子时保留本机记录。文件导出仍为明文。
+连接 Relay 后，弹窗会显示上次同步时间、待上传条数和下次重试时间。点击「立即同步」可以手动检查，连接需要调整时可直接打开同步设置。设置页和弹窗都会显示 Gist 当前步骤或 Relay 已处理条数。云端总量未知时显示已接收条数。导入时保留本机已有记录，文件导出为明文。
 
 ### Relay
 
 任何实现 [Relay v3 API](sync-worker/API.md) 的 HTTPS 服务都可以同步 KDownloader 历史。在「高级设置 → 下载历史云同步 → Relay」中粘贴本机的 `kdr-` 导入码，核对显示的 Relay 地址，再点击「连接并同步」。扩展会自动附加 `/v3/history`。
 
-**升级已有 Relay** 时，请把所有设备更新到 KDownloader 4.0 或更高版本。备份 D1，按 [部署说明](sync-worker/SETUP.txt) 执行一次[迁移脚本](sync-worker/migrate-v3.sql)，复用原数据库和机密部署 v3。旧接口停用，原设备令牌、恢复密钥和导入码继续有效。
+**更新 Relay v3** 时只需部署新版 Worker 代码，沿用原有的 D1 数据库、绑定、密钥和设备配置。新版参考服务在一次事务中完成上传和下一页读取。
+
+**从 Relay v2 迁移** 时，请把所有设备更新到 KDownloader 4.0 或更高版本。备份 D1，按 [部署说明](sync-worker/SETUP.txt) 运行一次 [v2 迁移脚本](sync-worker/migrate-v3.sql)，复用原数据库和机密部署 v3。原设备令牌、恢复密钥和导入码继续有效。
 
 KDownloader 在本地增量维护 256 个身份分组的摘要，并在每次完整同步后保存检查点。重连同一 Relay 时，如果两端都没变化，只需一次认证探测。检查点有效时，下一次请求会同时上传离线新增的帖子、拉取远端新增记录，数据较多时继续分页。两端新增同一帖子时，Relay 只保存首份密文，各设备保留本地状态。无法复用检查点且两端都有历史时，再按分组摘要查缺。
 
@@ -190,7 +192,11 @@ truedown-cli.exe exit
 
 `--data-dir` 优先于 `TRUEDOWN_DATA_DIR`，便携配置与识别到的程序旁旧数据仍使用原根目录。首次启动在独占锁下迁移已知数据并保留旧布局备份，下载文件与任务输出路径不变。设置和 `truedown-cli paths` 显示实际位置；任务默认值统一由服务端持久化。
 
-编号 Windows 原生包使用包含桌面、内核、CLI 和许可证的整包更新，启动失败会整体回滚。旧浏览器版本首次迁移需解压完整新包，旧单文件更新器不能安装此格式。Linux/macOS 更换完整平台包。macOS 无发布签名凭据时使用临时签名，已配置的 CI 凭据可用于 Developer ID 签名和公证；本地尚未完成 macOS 运行验收。完整设计和验证范围见 [TrueDown 核心与原生桌面](docs/truedown-core-and-tauri.md)。
+Windows 用户可从 [TrueDown 发布页](https://github.com/truewayd/KDownloader/releases) 下载 `TrueDown-build-N-windows-amd64-setup.exe`，安装到当前用户目录。旧单文件版首次迁移也使用完整安装包。支持 ZIP 更新的旧原生版可通过随版本发布的兼容包迁移，之后使用安装包和第 3 版更新清单。
+
+Windows 桌面版会分别检查程序和 NEXT 内核更新。可在侧栏暂停或继续下载，在设置中查看进度、重试或重启并安装更新。重新检查同一版本时会复用校验通过的文件，缺失或损坏的文件会触发重新下载。新版启动失败时会恢复上一版本，设置页显示回滚原因。详见[更新下载说明](truedown/docs/update-downloads.md)。
+
+Linux 和 macOS 使用完整平台包更新。macOS 默认使用临时签名，配置 CI 凭据后可使用 Developer ID 签名和公证。完整设计和验证范围见 [TrueDown 核心与原生桌面](docs/truedown-core-and-tauri.md)。
 
 如需远程监听，请通过 `TRUEDOWN_ADDR` 指定明确的网卡地址，设置 `TRUEDOWN_ALLOW_REMOTE=1`，启用 API Key 认证，并提供 `TRUEDOWN_TLS_CERT` 与 `TRUEDOWN_TLS_KEY`。程序会拒绝通配地址监听。
 

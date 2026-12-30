@@ -45,7 +45,7 @@ In KDownloader 3.11 and later, choose **Off**, **GitHub Gist** or **Relay** in A
 | GitHub Gist | Manual upload or download from settings or the popup. Leave the ID blank for the first upload. Upload replaces the snapshot. | Plaintext history |
 | [Relay](#relay) | Automatically merges missing posts on connection, after downloads and every five minutes. | Encrypted records and opaque identifiers |
 
-Settings and the popup show the current Gist step or Relay record counts. Pulls with an unknown total show activity and a received count. Existing local posts win on import. File exports remain plaintext.
+Once connected, the popup shows the last successful Relay sync, pending uploads and any scheduled retry. Select **Sync now** to run a check or follow the settings shortcut to review a connection. Settings and the popup show the current Gist step or Relay counts. A pull with an unknown total shows how many records have arrived. Imports preserve existing local records. File exports contain plaintext history.
 
 ### Relay
 
@@ -55,7 +55,9 @@ The import code contains the Relay address, device token and shared recovery key
 
 Already have credentials? Choose **Manual entry** and fill in all three fields. Before connecting, you can select **Copy device import code** for your private backup. Connected devices cannot export the original recovery key.
 
-**Upgrading an existing Relay** requires KDownloader 4.0 or later on every device. Back up D1, apply [the one-time migration](sync-worker/migrate-v3.sql) once, then deploy the v3 server with the existing DB and secret as described in [SETUP.txt](sync-worker/SETUP.txt). The old endpoint is retired. Keep your credentials and existing import codes.
+**Updating Relay v3** only takes a Worker code deployment. Keep the D1 database, binding, secrets and device credentials. The reference Worker now uploads additions and returns the next page in a single transaction.
+
+**Migrating from Relay v2** requires KDownloader 4.0 or later on every device. Back up D1, apply [the v2 migration](sync-worker/migrate-v3.sql) once, then deploy the v3 server with the existing DB and secret as described in [SETUP.txt](sync-worker/SETUP.txt). Keep your credentials and existing import codes.
 
 KDownloader keeps a local index of 256 identity groups and a checkpoint after each completed sync. Reconnecting to the same Relay with no changes needs just one authenticated probe. With a valid checkpoint, the next request uploads offline additions and pulls newer records together. Larger changes continue in pages. If both devices added the same post, the Relay keeps the first envelope and each device keeps its local status. When a checkpoint cannot be reused, populated stores compare group hashes to find missing records.
 
@@ -156,7 +158,11 @@ npm ci --prefix desktop
 pwsh -NoProfile -ExecutionPolicy Bypass -File build.ps1
 ```
 
-Windows users install the `TrueDown-build-N-windows-amd64-setup.exe` asset from [TrueDown releases](https://github.com/truewayd/KDownloader/releases). The current-user installer includes the core, CLI, stable aria2 and notices, creates shortcuts, and handles missing WebView2. Local builds write a `TrueDown-dev-windows-amd64-setup.exe` installer under `truedown/dist/` and the unpacked application under `truedown/dist/TrueDown`. Every release retains a compatibility ZIP and schema-2 manifest so old native clients can migrate automatically even after skipping releases. After migration, automatic updates use only the setup executable and schema-3 manifest. Pre-native single-executable clients still require a complete native installation. Linux builds use `bash truedown/build-unix.sh linux <amd64|arm64>` on the matching host. macOS builds use `bash truedown/build-unix.sh darwin arm64` on Apple Silicon only. See [desktop development and packaging](truedown/desktop/README.md).
+Windows users install the `TrueDown-build-N-windows-amd64-setup.exe` asset from [TrueDown releases](https://github.com/truewayd/KDownloader/releases). The current-user installer includes the core, CLI, stable aria2 and notices, creates shortcuts, and handles missing WebView2. Local builds write a `TrueDown-dev-windows-amd64-setup.exe` installer under `truedown/dist/` and the unpacked application under `truedown/dist/TrueDown`. Every release retains a compatibility ZIP and schema-2 manifest so old native clients can migrate automatically even after skipping releases. After migration, automatic updates use only the setup executable and schema-3 manifest. Pre-native single-executable clients still require a complete native installation.
+
+Windows checks the app and NEXT engine independently. Pause or resume transfers from the sidebar. Open Settings to review progress, retry, or restart to install. Checking the same build again reuses a verified stage and downloads a fresh copy if a file is missing or corrupt. If the new app fails to start, TrueDown restores the previous version and shows the reason in Settings. See [update downloads](truedown/docs/update-downloads.md).
+
+Linux builds use `bash truedown/build-unix.sh linux <amd64|arm64>` on the matching host. macOS builds use `bash truedown/build-unix.sh darwin arm64` on Apple Silicon only. See [desktop development and packaging](truedown/desktop/README.md).
 
 ```text
 TrueDown --background                 Start the desktop in the tray
