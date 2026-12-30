@@ -182,7 +182,10 @@ for (const mode of process.argv[4] ? [process.argv[4]] : modes) {
     } else {
       assert.equal(await exists(archivePath), true, "rollback must preserve the failed update download");
     }
-    if (!["update", "automatic-update"].includes(mode)) assert.match(saved.lastUpdateError, /restored the complete previous version/);
+    if (wanted === "1") {
+      const reason = recovering ? "native update was interrupted" : "updated TrueDown exited before becoming healthy";
+      assert.equal(saved.lastUpdateError, reason + "; restored the complete previous version; retry this build manually from Settings");
+    }
     await until(() => fetch(`http://127.0.0.1:${debugPort}/json/version`).then(response => response.ok, () => false));
     browser = await chromium.connectOverCDP(`http://127.0.0.1:${debugPort}`);
     const page = await until(() => browser.contexts().flatMap(context => context.pages()).find(page => page.url().includes("tauri.localhost")));

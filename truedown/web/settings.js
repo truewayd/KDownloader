@@ -1410,7 +1410,15 @@ function normalizeSystemUpdateState(value) {
 }
 
 function updateFailureMessage(error) {
-  if (/rolled back|restored the complete previous version/i.test(error)) return "已恢复上一版本，可手动重试。";
+  if (/rolled back|restored the complete previous version/i.test(error)) {
+    if (/could not start/i.test(error)) return "新版启动失败，已恢复上一版本。";
+    if (/exited before becoming healthy/i.test(error)) return "新版在启动时退出，已恢复上一版本。";
+    if (/timed out during startup/i.test(error)) return "新版启动超时，已恢复上一版本。";
+    if (/could not prepare the replacement/i.test(error)) return "准备更新文件失败，已恢复上一版本。";
+    if (/could not replace the installed/i.test(error)) return "替换文件失败，已恢复上一版本。";
+    if (/interrupted/i.test(error)) return "更新中断，已恢复上一版本。";
+    return "已恢复上一版本，可手动重试。";
+  }
   if (/needs a new download|size or SHA-256|checksum|failed its SHA/i.test(error)) return "请重新下载更新包。";
   if (/interrupted|canceled|was removed/i.test(error)) return "更新已中断，可重新开始。";
   if (/HTTP (429|403)/.test(error)) return "更新服务暂时限制了请求，请稍后重试。";

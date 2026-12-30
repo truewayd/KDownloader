@@ -690,6 +690,23 @@ try {
     await updateDetails.locator("summary").click();
     assert.equal(await updateDetails.locator("pre").textContent(), "Fixture check failed <b>下载中</b>");
     assert.equal(await updateDetails.locator("b").count(), 0);
+    for (const [reason, expected] of [
+      ["updated TrueDown could not start", "The new version failed to start."],
+      ["updated TrueDown exited before becoming healthy", "The new version exited during startup."],
+      ["updated TrueDown timed out during startup", "Startup timed out."],
+      ["native update could not prepare the replacement files", "Update preparation failed."],
+      ["native update could not replace the installed files", "File replacement failed."],
+      ["native update was interrupted", "Update interrupted."],
+    ]) {
+      await page.evaluate(reason => {
+        systemUpdateState.trueDown.error = reason + "; restored the complete previous version; retry this build manually from Settings";
+        renderSystemUpdateState();
+      }, reason);
+      assert.equal(await page.locator("#truedown-update-status").textContent(), expected + " Previous version restored.");
+      assert.equal(await page.locator("#check-truedown-update-btn").textContent(), "Retry update");
+      assert.equal(await updateDetails.locator("pre").isVisible(), false, "a new error starts collapsed");
+    }
+    await updateDetails.locator("summary").click();
     await page.evaluate(() => {
       systemUpdateState.busy = "next-engine";
       systemUpdateState.download = { status: "downloading", taskId: 52, completedLength: 512, totalLength: 1024, downloadSpeed: 0 };

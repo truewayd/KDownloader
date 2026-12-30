@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -105,18 +104,23 @@ var errStageRetired = errors.New("update stage retired")
 
 // Keep the journal if the child cannot be reaped. Replacing files underneath
 // a possibly live shell would make a later recovery ambiguous.
-var errReplacementStillRunning = errors.New("updated TrueDown has not exited")
+var (
+	errReplacementStillRunning = errors.New("updated TrueDown has not exited")
+	errReplacementStart        = errors.New("updated TrueDown could not start")
+	errReplacementExited       = errors.New("updated TrueDown exited before becoming healthy")
+	errReplacementTimeout      = errors.New("updated TrueDown timed out during startup")
+)
 
 func launchAndAwaitHealth(transaction nativeTransaction) error {
-	command := exec.Command(filepath.Join(transaction.Directory, "TrueDown.exe"), transaction.Arguments...)
-	command.Env = append(withoutUpdateEnvironment(os.Environ()),
+	env := append(withoutUpdateEnvironment(os.Environ()),
 		updateHealthFileEnv+"="+transaction.HealthPath,
 		updateHealthTokenEnv+"="+transaction.Token,
+		nativeBypassEnv+"="+transaction.Token,
+		"TRUEDOWN_UPDATE_EXPECTED_BUILD="+fmt.Sprint(transaction.Build),
 	)
-	command.Env = append(command.Env, nativeBypassEnv+"="+transaction.Token, "TRUEDOWN_UPDATE_EXPECTED_BUILD="+fmt.Sprint(transaction.Build))
-	configureHiddenProcess(command)
-	if err := command.Start(); err != nil {
-		return fmt.Errorf("start updated TrueDown: %w", err)
+	command, err := transaction.startDesktop(true, transaction.Arguments, env)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errReplacementStart, err)
 	}
 	done := make(chan error, 1)
 	go func() { done <- command.Wait() }()
@@ -128,9 +132,9 @@ func launchAndAwaitHealth(transaction nativeTransaction) error {
 		select {
 		case err := <-done:
 			if err == nil {
-				return fmt.Errorf("updated TrueDown exited before becoming healthy")
+				return errReplacementExited
 			}
-			return fmt.Errorf("updated TrueDown exited before becoming healthy: %w", err)
+			return fmt.Errorf("%w: %w", errReplacementExited, err)
 		case <-ticker.C:
 			if healthTokenMatches(transaction.HealthPath, transaction.Token) {
 				return nil
@@ -148,7 +152,7 @@ func launchAndAwaitHealth(transaction nativeTransaction) error {
 			case <-time.After(5 * time.Second):
 				return errReplacementStillRunning
 			}
-			return fmt.Errorf("updated TrueDown did not report healthy startup")
+			return errReplacementTimeout
 		}
 	}
 }

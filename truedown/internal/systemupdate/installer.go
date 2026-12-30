@@ -42,46 +42,66 @@ func (m *Manager) stageInstaller(ctx context.Context, path string, available *av
 	if manifest.Asset.Name != installerAssetName(available.Build) {
 		return fmt.Errorf("unexpected installer asset")
 	}
-	// Recheck the exact execution input, even when called outside the downloader.
-	digest, size, err := nativeHash(path, maxReleaseArchiveBytes)
-	if err != nil || digest != manifest.Asset.SHA256 || size != manifest.Asset.Size {
-		return fmt.Errorf("installer failed its size or SHA-256 check")
-	}
-	if err := inspectInstaller(path); err != nil {
-		return err
-	}
-	return m.stageNativePayload(path, available, manifest, func(path, directory string, files []nativeFile) error {
-		return extractInstaller(ctx, path, directory, files)
+	return m.stageNativePayload(path, available, manifest, func(path, directory string, _ []nativeFile) error {
+		return extractInstaller(ctx, path, directory, manifest)
 	})
 }
 
-func extractInstaller(ctx context.Context, path, directory string, files []nativeFile) error {
+func extractInstaller(ctx context.Context, path, directory string, manifest updateManifest) error {
 	if runtime.GOOS != "windows" {
 		return fmt.Errorf("installer updates require Windows")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	command := exec.CommandContext(ctx, path, "/S", "/UPDATE", "/TRUEDOWN-STAGE", "/D="+directory)
-	configureInstallerProcess(command, directory)
-	command.Env = withoutUpdateEnvironment(os.Environ())
-	if err := command.Run(); err != nil {
+	var command *exec.Cmd
+	err := retryNativeAccess(time.Now().Add(nativeStartWait), func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		digest, size, err := nativeHash(path, maxReleaseArchiveBytes)
+		if err != nil {
+			return err
+		}
+		if digest != manifest.Asset.SHA256 || size != manifest.Asset.Size {
+			return fmt.Errorf("installer failed its size or SHA-256 check")
+		}
+		if err := inspectInstaller(path); err != nil {
+			return err
+		}
+		command = exec.CommandContext(ctx, path, "/S", "/UPDATE", "/TRUEDOWN-STAGE", "/D="+directory)
+		configureInstallerProcess(command, directory)
+		command.Env = withoutUpdateEnvironment(os.Environ())
+		return command.Start()
+	})
+	if err != nil {
+		return fmt.Errorf("start update installer: %w", err)
+	}
+	// Once the installer has started, even a failed run may have written files.
+	if err := command.Wait(); err != nil {
 		return fmt.Errorf("prepare installer update: %w", err)
 	}
 	entries, err := os.ReadDir(directory)
 	if err != nil {
 		return err
 	}
-	if len(entries) != len(files) {
+	if len(entries) != len(manifest.Files) {
 		return fmt.Errorf("installer staged an unexpected file set")
 	}
-	for _, file := range files {
-		if err := verifyNativeFile(directory, file); err != nil {
-			return err
-		}
-		if filepath.Ext(file.Name) == ".exe" {
-			if err := inspectNativePE(filepath.Join(directory, file.Name)); err != nil {
+	deadline := time.Now().Add(nativeStartWait)
+	for _, file := range manifest.Files {
+		if err := retryNativeAccess(deadline, func() error {
+			if err := ctx.Err(); err != nil {
 				return err
 			}
+			if err := verifyNativeFile(directory, file); err != nil {
+				return err
+			}
+			if filepath.Ext(file.Name) == ".exe" {
+				return inspectNativePE(filepath.Join(directory, file.Name))
+			}
+			return nil
+		}); err != nil {
+			return err
 		}
 	}
 	return nil

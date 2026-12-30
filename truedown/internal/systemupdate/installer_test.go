@@ -26,7 +26,24 @@ func makeInstallerFixture(t *testing.T, build byte) ([]byte, []nativeFile) {
 	encoded, _ := json.Marshal(payload)
 	source := `package main
 import("encoding/json";"os";"path/filepath";"strings")
-func main(){args:=os.Args[1:];if len(args)!=4 || args[0]!="/S" || args[1]!="/UPDATE" || args[2]!="/TRUEDOWN-STAGE" || !strings.HasPrefix(args[3],"/D="){os.Exit(2)};dir:=strings.TrimPrefix(args[3],"/D=");var files map[string][]byte;if json.Unmarshal([]byte(` + "`" + string(encoded) + "`" + `),&files)!=nil{os.Exit(3)};for name,data:=range files{if os.WriteFile(filepath.Join(dir,name),data,0600)!=nil{os.Exit(4)}}}`
+func main() {
+	args:=os.Args[1:]
+	if len(args)<4 || args[0]!="/S" || args[1]!="/UPDATE" || args[2]!="/TRUEDOWN-STAGE" || !strings.HasPrefix(args[3],"/D=") { os.Exit(2) }
+	// NSIS treats the whole unquoted tail as the destination.
+	dir:=strings.TrimPrefix(strings.Join(args[3:]," "),"/D=")
+	if os.Getenv("TRUEDOWN_TEST_PARTIAL_STAGE")=="1" {
+		file,err:=os.OpenFile(filepath.Join(dir,"attempts"),os.O_APPEND|os.O_CREATE|os.O_WRONLY,0600)
+		if err!=nil { os.Exit(3) }
+		file.WriteString("x")
+		file.Close()
+		os.Exit(5)
+	}
+	var files map[string][]byte
+	if json.Unmarshal([]byte(` + "`" + string(encoded) + "`" + `),&files)!=nil { os.Exit(3) }
+	for name,data:=range files {
+		if os.WriteFile(filepath.Join(dir,name),data,0600)!=nil { os.Exit(4) }
+	}
+}`
 	path := filepath.Join(root, "fixture.go")
 	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
 		t.Fatal(err)

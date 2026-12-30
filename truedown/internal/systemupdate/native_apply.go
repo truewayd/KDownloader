@@ -17,6 +17,7 @@ import (
 const nativeApplyArgument = "--truedown-apply-native-update"
 const nativeMarkerName = "TrueDown.update.json"
 const nativeBypassEnv = "TRUEDOWN_UPDATE_BYPASS"
+const nativeStartWait = 5 * time.Second
 
 type nativeReplacement struct {
 	New       nativeFile `json:"new"`
@@ -171,10 +172,12 @@ func (m *Manager) launchNativeApply(arguments []string) error {
 		return err
 	}
 	release()
-	command := exec.Command(helperPath, nativeApplyArgument, transactionPath, "apply")
-	configureNativeHelper(command)
-	openEvent.inherit(command)
-	if err := command.Start(); err != nil {
+	helper := nativeFile{Name: filepath.Base(helperPath), SHA256: digest, Size: size}
+	command, err := startNativeCommand(m.updatesDir, helper, []string{nativeApplyArgument, transactionPath, "apply"}, func(cmd *exec.Cmd) {
+		configureNativeHelper(cmd)
+		openEvent.inherit(cmd)
+	})
+	if err != nil {
 		_ = os.Remove(markerPath)
 		return fmt.Errorf("start native update helper: %w", err)
 	}
@@ -323,14 +326,56 @@ func replaceNativeFiles(transaction nativeTransaction) error {
 }
 
 func retryNativeReplace(source, target string, deadline time.Time) error {
+	err := retryNativeAccess(deadline, func() error { return os.Rename(source, target) })
+	if err != nil {
+		return fmt.Errorf("cannot replace %s: %w", filepath.Base(target), err)
+	}
+	return nil
+}
+
+func retryNativeAccess(deadline time.Time, operation func() error) error {
 	for {
-		if err := os.Rename(source, target); err == nil {
-			return nil
-		} else if !retryableNativeReplace(err) || !time.Now().Before(deadline) {
-			return fmt.Errorf("cannot replace %s: %w", filepath.Base(target), err)
+		if err := operation(); err == nil || !retryableNativeReplace(err) || !time.Now().Before(deadline) {
+			return err
 		}
 		time.Sleep(min(200*time.Millisecond, time.Until(deadline)))
 	}
+}
+
+// A newly written executable can still be locked when Windows first maps it.
+// Retry only failed starts and recheck the executable before each retry.
+func startNativeCommand(directory string, file nativeFile, args []string, configure func(*exec.Cmd)) (*exec.Cmd, error) {
+	var command *exec.Cmd
+	err := retryNativeAccess(time.Now().Add(nativeStartWait), func() error {
+		if command != nil {
+			if err := verifyNativeFile(directory, file); err != nil {
+				return err
+			}
+		}
+		command = exec.Command(filepath.Join(directory, file.Name), args...)
+		configure(command)
+		return command.Start()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return command, nil
+}
+
+func (transaction nativeTransaction) startDesktop(updated bool, args, env []string) (*exec.Cmd, error) {
+	for _, replacement := range transaction.Files {
+		if replacement.New.Name == "TrueDown.exe" {
+			file := replacement.Old
+			if updated {
+				file = replacement.New
+			}
+			return startNativeCommand(transaction.Directory, file, args, func(command *exec.Cmd) {
+				configureHiddenProcess(command)
+				command.Env = env
+			})
+		}
+	}
+	return nil, fmt.Errorf("native update has no desktop executable")
 }
 
 func restoreNativeFiles(transaction nativeTransaction) error {
@@ -435,10 +480,18 @@ func runNativeTransaction(path string, recoverOnly bool) error {
 			updateErr = replaceNativeFiles(transaction)
 		}
 		if updateErr == nil {
-			failure = "native update did not finish its startup health check"
 			updateErr = launchAndAwaitHealth(transaction)
-			if errors.Is(updateErr, errReplacementStillRunning) {
+			switch {
+			case errors.Is(updateErr, errReplacementStillRunning):
 				return updateErr
+			case errors.Is(updateErr, errReplacementStart):
+				failure = errReplacementStart.Error()
+			case errors.Is(updateErr, errReplacementExited):
+				failure = errReplacementExited.Error()
+			case errors.Is(updateErr, errReplacementTimeout):
+				failure = errReplacementTimeout.Error()
+			default:
+				failure = "native update did not finish its startup health check"
 			}
 		}
 		healthy = updateErr == nil
@@ -469,10 +522,8 @@ func runNativeTransaction(path string, recoverOnly bool) error {
 		if openRequested && args[0] == "--background" {
 			args = args[1:]
 		}
-		command := exec.Command(filepath.Join(transaction.Directory, "TrueDown.exe"), args...)
-		configureHiddenProcess(command)
-		command.Env = withoutUpdateEnvironment(os.Environ())
-		if err := command.Start(); err != nil {
+		command, err := transaction.startDesktop(healthy, args, withoutUpdateEnvironment(os.Environ()))
+		if err != nil {
 			return err
 		}
 		_ = command.Process.Release()

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -120,7 +121,12 @@ func TestQueuedAssetRealEngineProgressAndPause(t *testing.T) {
 		}
 	}
 	payload := bytes.Repeat([]byte("update-payload"), 100000)
+	var requests atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		http.ServeContent(w, r, "update.zip", time.Unix(1, 0), bytes.NewReader(payload))
 	}))
 	defer upstream.Close()
@@ -136,7 +142,7 @@ func TestQueuedAssetRealEngineProgressAndPause(t *testing.T) {
 	}
 	m := newTestManager(t, root, engine, Options{AllowInsecureLoopback: true,
 		DownloadAsset: func(ctx context.Context, url, name, directory string, maximum int64, progress func(DownloadProgress)) (string, error) {
-			return dm.DownloadUpdate(ctx, url, name, directory, maximum, downloader.Aria2Opts{Connections: 1, MaxSpeedBps: 256 * 1024, ProxyMode: "none"})
+			return dm.DownloadUpdate(ctx, url, name, directory, maximum, downloader.Aria2Opts{Connections: 1, MaxSpeedBps: 256 * 1024, MaxTries: 3, RetryWait: 3, ProxyMode: "none"})
 		},
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
