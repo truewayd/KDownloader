@@ -414,7 +414,7 @@ export const UTIL = {
     const manual = sorted.filter(url => !dispatched.has(url));
     const sent = sorted.filter(url => dispatched.has(url));
     const heading = globalThis.chrome?.i18n?.getMessage('autoResolveTextSection')
-      || 'Sent to backend for automatic resolution (not a download completion guarantee)';
+      || 'Links sent to the downloader for processing';
     const text = (manual.length ? `${manual.join('\n')}\n` : '')
       + (sent.length ? `\n--------------------\n${heading}\n${sent.join('\n')}\n` : '');
     if (utf8ByteLength(text) > MAX_TEXT_DOWNLOAD_BYTES) throw new Error('External links TXT exceeds the 8 MiB safety limit');

@@ -692,6 +692,21 @@ textarea.kd-input {
   margin-top: var(--kd-space-6);
 }
 
+.kd-sync-summary {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  font-size: var(--kd-font-body);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.kd-sync-summary strong { color: var(--kd-text); font-weight: 500; }
+.kd-sync-summary span { color: var(--kd-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.kd-sync-summary span:empty { display: none; }
+.kd-sync-summary[data-state="error"] strong { color: var(--kd-error-text); }
+.kd-sync-summary[data-state="ready"] strong { color: var(--kd-success-text); }
+
 .kd-sync-progress {
   display: grid;
   min-width: 0;

@@ -33,29 +33,27 @@ for (const oldFails of [false, true]) test(`popup ignores older ${oldFails ? "fa
     backendReadRevision: 0, featureReadRevision: 0, statsReadRevision: 0,
     safeSendMessage: ({ action }) => new Promise((resolve, reject) => pending.push({ action, resolve, reject })),
     setCreatorFetchAvailability: config => renders.push(config?.enabled),
-    searchCachePanel: panel(), gistPanel: panel(), storageUsed: {},
+    searchCachePanel: panel(), storageUsed: {},
     t: key => key, console: { warn: (...args) => warnings.push(args) },
   });
-  for (const name of ["loadBackendState", "loadFeatureVisibility", "loadStats"]) {
+  for (const name of ["loadBackendState", "loadCreatorVisibility", "loadStats"]) {
     vm.runInContext(source.match(new RegExp(`async function ${name}\\([^]*?\\n\\}`))[0], context);
   }
-  const start = () => Promise.all([context.loadBackendState(), context.loadFeatureVisibility(), context.loadStats()]);
+  const start = () => Promise.all([context.loadBackendState(), context.loadCreatorVisibility(), context.loadStats()]);
   const old = start(), newer = start();
   const respond = (request, enabled, records) => request.resolve({ enabled, config: { enabled }, stats: { bytes: 2048, records } });
-  pending.slice(4).forEach(request => respond(request, true, 22));
+  pending.slice(3).forEach(request => respond(request, true, 22));
   await newer;
-  pending.slice(0, 4).forEach(request => oldFails ? request.reject(new Error("old read")) : respond(request, false, 1));
+  pending.slice(0, 3).forEach(request => oldFails ? request.reject(new Error("old read")) : respond(request, false, 1));
   await old;
   assert.deepEqual(renders, [true]);
   assert.equal(context.searchCachePanel.classes.has("kd-hidden"), false);
-  assert.equal(context.gistPanel.classes.has("kd-hidden"), false);
   assert.match(context.storageUsed.textContent, /22$/);
   assert.deepEqual(warnings, []);
   const latest = start();
-  pending.slice(8).forEach(request => request.reject(new Error("current read")));
+  pending.slice(6).forEach(request => request.reject(new Error("current read")));
   await latest;
   assert.deepEqual(renders, [true, undefined]);
   assert.equal(context.searchCachePanel.classes.has("kd-hidden"), true);
-  assert.equal(context.gistPanel.classes.has("kd-hidden"), true);
   assert.equal(context.storageUsed.textContent, "statusError");
 });

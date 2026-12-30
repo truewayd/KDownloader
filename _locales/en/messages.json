@@ -1,10 +1,10 @@
 {
   "browserContextMenu": { "message": "Browser right-click downloads (ABDM / TrueDown)" },
-  "browserContextMenuHelp": { "message": "Right-click to send links, media, or links in selected text to ABDM / TrueDown. The selection is read only when you use the menu. Page cookies are omitted." },
+  "browserContextMenuHelp": { "message": "Right-click to send links, media URLs or links from a selection. The extension reads the selection when you use the menu and sends just the URLs." },
   "browserDownloadLink": { "message": "Send link to ABDM / TrueDown" },
   "browserDownloadSelection": { "message": "Send selected links to ABDM / TrueDown" },
   "browserDownloadAccepted": { "message": "Download links accepted" },
-  "browserDownloadAcceptedHelp": { "message": "The backend accepted the links for processing. This does not mean the files have finished downloading." },
+  "browserDownloadAcceptedHelp": { "message": "Open your downloader to track the submitted links." },
   "browserDownloadFailed": { "message": "Could not send download links" },
   "browserDownloadFailedHelp": { "message": "Check that ABDM / TrueDown is running and the backend address and API Key are correct. Select at most 256 HTTP(S) links." },
   "extensionName": {
@@ -62,7 +62,7 @@
     "message": "Creator Fetch"
   },
   "creatorFetchAction": {
-    "message": "Creator Fetch"
+    "message": "Fetch"
   },
   "creatorFetchBackendRequiredPlaceholder": {
     "message": "Configure and enable backend first"
@@ -86,7 +86,7 @@
     "message": "Pawchive DMs"
   },
   "creatorFetchModeTooltip": {
-    "message": "Default skips downloaded posts; Full ignores history; Links only and Pawchive DMs download TXT files directly through Chrome without media or history writes"
+    "message": "Default skips downloaded posts. Full includes every post. Links only and Pawchive DMs export a TXT file in Chrome and keep your download history unchanged."
   },
   "creatorFetchDmsPawchiveOnly": {
     "message": "DM fetch requires a pawchive.pw creator URL"
@@ -148,7 +148,7 @@
   "relayCodeCopied": { "message": "Import code copied. Keep it private." },
   "relayCopyFailed": { "message": "Could not copy the code. Check clipboard access." },
   "cloudHelp": {
-    "message": "Use any service compatible with the Relay v3 API. KDownloader encrypts history locally and checks for missing posts every five minutes. Back up your recovery key. Disconnecting to switch methods removes local sync keys and keeps your history."
+    "message": "History is encrypted on this device. Relay v3 syncs missing posts every five minutes. Back up your recovery key separately. Disconnecting clears local sync keys and keeps your history."
   },
   "cloudKey": {
     "message": "Shared recovery key (kd2-...)"
@@ -157,7 +157,7 @@
     "message": "The recovery key is missing or does not match this vault. Check your backup."
   },
   "cloudIntegrity": {
-    "message": "Encrypted history verification failed. Sync progress has not advanced."
+    "message": "Record verification failed. Check your sync store and recovery key."
   },
   "cloudServer": {
     "message": "Relay URL"
@@ -168,6 +168,38 @@
   "cloudConnect": {
     "message": "Connect and sync"
   },
+  "cloudQueued": { "message": "Waiting to sync" },
+  "cloudRetryNow": { "message": "Retry sync" },
+  "syncOpenSettings": { "message": "Open sync settings" },
+  "syncRefresh": { "message": "Refresh sync status" },
+  "syncStatusUnavailable": { "message": "Rechecking sync status…" },
+  "autoResolveChecking": { "message": "Checking the downloader’s cloud modules…" },
+  "exportCreatorText": { "message": "Export TXT" },
+  "syncHelp": { "message": "Relay syncs encrypted history automatically. Gist stores manual backups in plain text." },
+  "historyImportFailed": { "message": "Could not import history. Try again." },
+  "historyExportFailed": { "message": "Could not export history. Try again." },
+  "historyFileSize": { "message": "Each history file can be up to 64 MiB." },
+  "historyRecordCount": { "message": "Import up to 1,000,000 records at a time." },
+  "historyChanged": { "message": "History has changed. Export it again." },
+  "historyClearFailed": { "message": "Could not clear history. Reopen settings and try again." },
+  "historyTaskPending": { "message": "Confirmation is pending. Check progress before trying again." },
+  "creatorRequestFailed": { "message": "Could not submit the task. Check the creator URL and try again." },
+  "creatorRefreshFailed": { "message": "Could not refresh the creator cache. Try again later." },
+  "gistAccessRequired": { "message": "Check your GitHub token and Gist permissions in sync settings." },
+  "gistIdRequired": { "message": "Enter the correct Gist ID in sync settings." },
+  "gistUploadFailed": { "message": "Could not upload to Gist. Try again later." },
+  "gistDownloadFailed": { "message": "Could not load history from Gist. Check the backup and try again." },
+  "gistSaveFailed": { "message": "Could not save Gist settings. Check the token and Gist ID." },
+  "watchFileSize": { "message": "The watch list is too large. Shorten it and try again." },
+  "watchImportFailed": { "message": "Could not import the watch list. Try again." },
+  "watchExportFailed": { "message": "Could not export the watch list. Try again." },
+  "watchCheckFailed": { "message": "Could not check for new posts. Try again later." },
+  "settingsLoadFailed": { "message": "Could not read settings. Reload the page." },
+  "settingsSaveFailed": { "message": "Could not save settings. Try again." },
+  "settingsRestoreFailed": { "message": "Could not restore defaults. Try again." },
+  "historyFileInvalid": { "message": "Choose a history JSON file exported by KDownloader." },
+  "watchFileInvalid": { "message": "Choose a watch list JSON file exported by KDownloader." },
+  "gistConfigChanged": { "message": "History uploaded. Settings changed during upload. Check the current Gist ID." },
   "cloudRun": {
     "message": "Sync now"
   },
@@ -181,22 +213,22 @@
     "message": "Up to date"
   },
   "cloudBusy": {
-    "message": "Syncing in batches. You can close this page."
+    "message": "Syncing…"
   },
   "cloudInvalid": {
     "message": "Check the HTTPS origin and 64-character device token."
   },
   "cloudNetwork": {
-    "message": "Sync service unavailable. Check your connection."
+    "message": "Couldn’t reach Relay. Check your connection and retry."
   },
   "cloudAuth": {
-    "message": "Device token invalid or revoked."
+    "message": "Check your device token in sync settings."
   },
   "cloudEpoch": {
-    "message": "Cloud database changed. Verify it before reconnecting."
+    "message": "The sync store changed. Check the Relay URL and reconnect."
   },
   "cloudPermission": {
-    "message": "Server access denied. Reconnect and grant access."
+    "message": "Reconnect and allow access to Relay."
   },
   "cloudPending": {
     "message": "$1 queued"
@@ -205,7 +237,7 @@
     "message": "Last synced $1"
   },
   "cloudRetry": {
-    "message": "Retry at $1"
+    "message": "Next retry $1"
   },
   "gistSyncTitle": {
     "message": "GitHub Gist Sync"
@@ -247,7 +279,7 @@
     "message": "API Key"
   },
   "backendApiKeyHelp": {
-    "message": "Optional; use the same API Key configured by the AB-compatible backend."
+    "message": "If your backend uses an API key, enter the same key here."
   },
   "backendApiKeyInvalid": {
     "message": "API Key must contain 32 to 256 printable ASCII characters"
@@ -262,7 +294,7 @@
     "message": "Gopeed loopback host"
   },
   "backendLoopbackRequired": {
-    "message": "Backend host must be localhost or 127.0.0.1"
+    "message": "Use localhost or 127.0.0.1 for the backend address."
   },
   "gopeedPort": {
     "message": "Gopeed port"
@@ -298,9 +330,9 @@
   "downloadFilterSynced": { "message": "Filters synced from TrueDown" },
   "downloadFilterLocal": { "message": "Using local filters" },
   "downloadFilterSyncConflict": { "message": "Settings changed during sync; newer settings were preserved" },
-  "downloadFilterSyncFailed": { "message": "TrueDown sync failed; saved filters were preserved" },
+  "downloadFilterSyncFailed": { "message": "TrueDown sync failed. Using the last saved filter." },
   "downloadFilterBackendDisabled": { "message": "TrueDown is disabled; using saved filters" },
-  "downloadFilterBackendUnsupported": { "message": "This backend does not support TrueDown filters" },
+  "downloadFilterBackendUnsupported": { "message": "This backend uses local filters. Switch to ABDM / TrueDown to sync them." },
   "downloadFilterExtensionsInvalid": { "message": "Enter at most 128 valid extensions, separated by commas or spaces" },
   "externalLinkFilterMode": {
     "message": "External link filter"
@@ -441,7 +473,7 @@
     "message": "History cleared"
   },
   "restoreDefaultsConfirm": {
-    "message": "Restore advanced settings to defaults? Download history will not be cleared."
+    "message": "Restore the default settings? Your download history will be kept."
   },
   "clearHistoryConfirm": {
     "message": "Permanently clear local history and disconnect history sync? Cloud records will remain."
@@ -689,7 +721,7 @@
     }
   },
   "backendHistoryWarning": {
-    "message": "Due to cross-origin restrictions, downloads are handed off to your configured service. A successful hand-off is recorded as complete, so history may not reflect the final file state."
+    "message": "The extension marks a post as downloaded once the downloader accepts its tasks. Check the downloader for file progress and results."
   },
   "historyImportProgress": {
     "message": "Importing $CURRENT$ / $TOTAL$",
@@ -739,23 +771,23 @@
   "downloadUserAgent": { "message": "Media download User-Agent" },
   "downloadUserAgentSite": { "message": "Site default" },
   "downloadUserAgentBrowser": { "message": "Current browser" },
-  "downloadUserAgentBackend": { "message": "Backend default (do not override)" },
-  "downloadUserAgentHelp": { "message": "Site default identifies KDownloader for Pawchive. Current browser sends this browser's full User-Agent. Backend default sends no User-Agent override." },
+  "downloadUserAgentBackend": { "message": "Backend default" },
+  "downloadUserAgentHelp": { "message": "Site default uses KDownloader on Pawchive. Current browser sends your full browser user agent. Backend default lets the downloader choose." },
   "downloadForwardCookies": { "message": "Include browser cookies" },
-  "downloadForwardCookiesHelp": { "message": "Only cookies applicable to the trusted media URL are sent. Browser User-Agent and cookies may help with verification, but cannot guarantee Cloudflare access." },
+  "downloadForwardCookiesHelp": { "message": "Send the downloader cookies that match trusted media URLs so the site can verify download requests." },
   "dmLinksMode": { "message": "Include Pawchive DM links when fetching a page or creator" },
   "dmLinksOff": { "message": "Do not read DMs" },
   "dmLinksExtract": { "message": "Extract all DM links to TXT" },
   "dmLinksNew": { "message": "Process only links not previously extracted" },
   "linksSkipExtracted": { "message": "Skip previously extracted links in posts" },
-  "linkHistoryHelp": { "message": "Posts and DMs share local records. Backend attempts, including failures, are recorded. New links use automatic resolution when enabled. Keyless MEGA links remain in TXT and are never marked as extracted. Resetting settings preserves these records." },
+  "linkHistoryHelp": { "message": "Posts and DMs share a local log of successful and failed submissions. MEGA links with a missing key stay in the TXT file for later extraction. Resetting settings keeps the log." },
   "linkHistoryInput": { "message": "Complete links to mark as extracted (one per line)" },
   "linkHistoryMark": { "message": "Mark as extracted" },
   "linkHistoryRemove": { "message": "Allow these links to be processed again" },
   "linkHistoryUpdated": { "message": "Updated $1 complete links. Incomplete or invalid links were not recorded." },
-  "autoResolveHelp": { "message": "Checks backend support before enabling. Google Drive and Dropbox links are resolved by the backend; unhandled links remain available for manual download." },
-  "autoResolveUnavailable": { "message": "This backend does not support automatic link resolution, has no enabled cloud modules, or is unavailable." },
-  "autoResolveTextSection": { "message": "Sent to backend for automatic resolution (not a download completion guarantee)" },
+  "autoResolveHelp": { "message": "Enabling this checks the downloader’s cloud modules. It handles Google Drive, Dropbox and MediaFire links. Other links are available for manual download." },
+  "autoResolveUnavailable": { "message": "Check the downloader connection and enable a Google Drive, Dropbox or MediaFire module." },
+  "autoResolveTextSection": { "message": "Links sent to the downloader for processing" },
   "historyImportFinalizing": {
     "message": "Merging with local history..."
   }

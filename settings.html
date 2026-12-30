@@ -41,8 +41,8 @@
           </div>
         </div>
         <div class="backend-details kd-hidden" id="backend-details">
-          <p data-kd-notice="warning" data-i18n="backendHistoryWarning">
-            Due to cross-origin restrictions, downloads are handed off to your configured service. A successful hand-off is recorded as complete, so history may not reflect the final file state.
+          <p data-kd-notice="info" data-i18n="backendHistoryWarning">
+            The extension marks a post as downloaded once the downloader accepts its tasks. Check the downloader for file progress and results.
           </p>
           <div class="backend-config" id="abdm-fields">
             <label class="field">
@@ -63,7 +63,7 @@
             <label class="field">
               <span data-i18n="backendApiKey">API Key</span>
               <input id="backend-api-key" type="password" class="kd-input" maxlength="256" autocomplete="off" spellcheck="false">
-              <span class="field-help" data-i18n="backendApiKeyHelp">Use the same API Key configured by the backend.</span>
+              <span class="field-help" data-i18n="backendApiKeyHelp">If your backend uses an API key, enter the same key here.</span>
             </label>
           </div>
           <div class="backend-config kd-hidden" id="gopeed-fields">
@@ -89,10 +89,11 @@
           </div>
           <div class="field-group">
             <label class="field field-inline">
-              <input type="checkbox" id="backend-auto-resolve" class="kd-toggle">
+              <input type="checkbox" id="backend-auto-resolve" class="kd-toggle" aria-describedby="resolve-probe-status">
               <span data-i18n="autoResolveLabel">Automatically resolve cloud links</span>
             </label>
-            <p class="field-help" data-i18n="autoResolveHelp">Checks backend support before enabling. Unhandled links remain available for manual download.</p>
+            <span class="field-help" role="status" id="resolve-probe-status"></span>
+            <p class="field-help" data-i18n="autoResolveHelp">Enabling this checks the downloader’s cloud modules. It handles Google Drive, Dropbox and MediaFire links. Other links are available for manual download.</p>
           </div>
           <div class="field-group">
             <label class="field">
@@ -100,24 +101,24 @@
               <select id="backend-user-agent-mode" class="kd-select">
                 <option value="site" data-i18n="downloadUserAgentSite">Site default</option>
                 <option value="browser" data-i18n="downloadUserAgentBrowser">Current browser</option>
-                <option value="backend" data-i18n="downloadUserAgentBackend">Backend default (do not override)</option>
+                <option value="backend" data-i18n="downloadUserAgentBackend">Backend default</option>
               </select>
             </label>
-            <p class="field-help" data-i18n="downloadUserAgentHelp">Site default identifies KDownloader for Pawchive. Current browser sends this browser's full User-Agent. Backend default sends no User-Agent override.</p>
+            <p class="field-help" data-i18n="downloadUserAgentHelp">Site default uses KDownloader on Pawchive. Current browser sends your full browser user agent. Backend default lets the downloader choose.</p>
           </div>
           <div class="field-group">
             <label class="field field-inline">
               <input id="backend-forward-cookies" type="checkbox" class="kd-toggle">
               <span data-i18n="downloadForwardCookies">Include browser cookies</span>
             </label>
-            <p class="field-help" data-i18n="downloadForwardCookiesHelp">Only cookies applicable to the trusted media URL are sent. Browser User-Agent and cookies may help with verification, but cannot guarantee Cloudflare access.</p>
+            <p class="field-help" data-i18n="downloadForwardCookiesHelp">Send the downloader cookies that match trusted media URLs so the site can verify download requests.</p>
           </div>
           <div class="field-group">
             <label class="field field-inline">
               <input id="backend-context-menu" type="checkbox" class="kd-toggle">
               <span data-i18n="browserContextMenu">Browser right-click downloads (ABDM / TrueDown)</span>
             </label>
-            <p class="field-help" data-i18n="browserContextMenuHelp">Right-click to send links, media, or links in selected text to ABDM / TrueDown. The selection is read only when you use the menu. Page cookies are omitted.</p>
+            <p class="field-help" data-i18n="browserContextMenuHelp">Right-click to send links, media URLs or links from a selection. The extension reads the selection when you use the menu and sends just the URLs.</p>
           </div>
           <div class="backend-config backend-batching">
             <label class="field">
@@ -190,7 +191,7 @@
               <input id="links-skip-extracted" type="checkbox" class="kd-toggle">
               <span data-i18n="linksSkipExtracted">Skip previously extracted links in posts</span>
             </label>
-            <p class="field-help" data-i18n="linkHistoryHelp">Posts and DMs share local records. Backend attempts, including failures, are recorded. Keyless MEGA links remain in TXT and are never marked as extracted.</p>
+            <p class="field-help" data-i18n="linkHistoryHelp">Posts and DMs share a local log of successful and failed submissions. MEGA links with a missing key stay in the TXT file for later extraction. Resetting settings keeps the log.</p>
           </div>
           <label class="field">
             <span data-i18n="linkHistoryInput">Complete links to mark as extracted (one per line)</span>
@@ -280,22 +281,27 @@
         </div>
       </article>
 
-      <article class="kd-panel panel-wide">
+      <article class="kd-panel panel-wide" id="history-sync">
         <div class="kd-panel-heading">
           <svg class="kd-icon"><use href="shared/icons.svg#icon-cloud"></use></svg>
           <h2 data-i18n="cloudHistory">History sync</h2>
         </div>
-        <label class="field">
-          <span data-i18n="syncProvider">Sync method on this device</span>
-          <select id="sync-provider" class="kd-select">
-            <option value="off" data-i18n="syncDisabled">Off</option>
-            <option value="gist">GitHub Gist</option>
-            <option value="relay">Relay</option>
-          </select>
-        </label>
+        <div class="sync-choice">
+          <label class="field">
+            <span data-i18n="syncProvider">Sync method on this device</span>
+            <select id="sync-provider" class="kd-select">
+              <option value="off" data-i18n="syncDisabled">Off</option>
+              <option value="gist">GitHub Gist</option>
+              <option value="relay">Relay</option>
+            </select>
+          </label>
+          <div class="field-group">
+            <p id="sync-help" class="field-help" data-i18n="syncHelp">Relay syncs encrypted history automatically. Gist stores manual backups in plain text.</p>
+            <a id="relay-setup" class="field-help kd-hidden" href="https://github.com/truewayd/KDownloader#relay" target="_blank" rel="noopener noreferrer" data-i18n="relaySetup">Relay setup and API</a>
+            <span id="sync-read-error" class="field-help" role="status" data-error="true"></span>
+          </div>
+        </div>
         <div id="relay-fields" class="form-grid two sync-fields kd-hidden">
-          <p class="field-help field-span-all" data-i18n="cloudHelp">Your device encrypts history before upload. Back up the shared recovery key separately.</p>
-          <a id="relay-setup" class="field-help field-span-all" href="https://github.com/truewayd/KDownloader#relay" target="_blank" rel="noopener noreferrer" data-i18n="relaySetup">Relay setup and API</a>
           <div class="kd-segmented field-span-all" id="relay-entry" role="group" aria-label="Relay setup" data-i18n-aria-label="relayEntry">
             <button type="button" class="kd-segment is-active" id="relay-use-code" data-value="code" aria-pressed="true" data-i18n="relayUseCode">Import code</button>
             <button type="button" class="kd-segment" id="relay-use-manual" data-value="manual" aria-pressed="false" data-i18n="relayUseManual">Manual entry</button>
@@ -318,25 +324,24 @@
             <span data-i18n="cloudKey">Shared recovery key</span>
             <input id="cloud-key" class="kd-input" type="password" maxlength="68" autocomplete="off" spellcheck="false">
           </label>
-          <div class="field field-span-all">
-            <span id="cloud-status" role="status" aria-live="polite"></span>
-          </div>
-          <div class="button-row">
-            <button type="button" id="relay-copy-code" class="kd-button secondary kd-hidden" data-i18n="relayCopyCode">Copy device import code</button>
-            <button type="button" id="cloud-connect" class="kd-button secondary" disabled>
-              <span data-i18n="cloudConnect">Connect and sync</span>
-            </button>
-            <button type="button" id="cloud-disconnect" class="kd-button secondary kd-hidden">
-              <span data-i18n="cloudDisconnect">Disconnect</span>
-            </button>
-            <button type="button" id="cloud-run" class="kd-button secondary kd-hidden">
-              <svg class="kd-button-icon"><use href="shared/icons.svg#icon-refresh"></use></svg>
-              <span data-i18n="cloudRun">Sync now</span>
-            </button>
+          <div class="sync-feedback field-span-all">
+            <div id="cloud-status" class="kd-sync-summary" role="status" aria-live="polite" aria-atomic="true"><strong></strong><span></span></div>
+            <div class="button-row">
+              <button type="button" id="relay-copy-code" class="kd-button secondary kd-hidden" data-i18n="relayCopyCode">Copy device import code</button>
+              <button type="button" id="cloud-connect" class="kd-button primary" disabled>
+                <span data-i18n="cloudConnect">Connect and sync</span>
+              </button>
+              <button type="button" id="cloud-disconnect" class="kd-button secondary kd-hidden">
+                <span data-i18n="cloudDisconnect">Disconnect</span>
+              </button>
+              <button type="button" id="cloud-run" class="kd-button primary kd-hidden">
+                <svg class="kd-button-icon"><use href="shared/icons.svg#icon-refresh"></use></svg>
+                <span data-i18n="cloudRun">Sync now</span>
+              </button>
+            </div>
           </div>
         </div>
         <div id="gist-fields" class="form-grid two sync-fields kd-hidden">
-          <p class="field-help field-span-all" data-i18n="gistHelp">Manual, unencrypted backup. Leave the Gist ID blank to create a new Gist on upload.</p>
           <label class="field">
             <span data-i18n="tokenLabel">Token</span>
             <input id="gist-token" type="password" class="kd-input" maxlength="4096" autocomplete="off" spellcheck="false">

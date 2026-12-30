@@ -1,10 +1,10 @@
 {
   "browserContextMenu": { "message": "浏览器右键下载（ABDM / TrueDown）" },
-  "browserContextMenuHelp": { "message": "右键可发送链接、媒体，以及选区中的网址和超链接。仅在使用此菜单时读取选区，发送时省略网页 Cookie。" },
+  "browserContextMenuHelp": { "message": "右键发送链接、媒体或选区中的网址。选择菜单项时读取选区，只发送链接。" },
   "browserDownloadLink": { "message": "发送链接到 ABDM / TrueDown" },
   "browserDownloadSelection": { "message": "发送选中的链接到 ABDM / TrueDown" },
   "browserDownloadAccepted": { "message": "下载链接已受理" },
-  "browserDownloadAcceptedHelp": { "message": "后端已接收链接并开始处理，不代表文件已下载完成。" },
+  "browserDownloadAcceptedHelp": { "message": "链接已提交，可在下载器中查看进度。" },
   "browserDownloadFailed": { "message": "发送下载链接失败" },
   "browserDownloadFailedHelp": { "message": "请检查 ABDM / TrueDown 是否运行、后端地址及 API Key 是否正确。一次最多选择 256 个 HTTP(S) 链接。" },
   "extensionName": {
@@ -62,7 +62,7 @@
     "message": "创作者抓取"
   },
   "creatorFetchAction": {
-    "message": "抓取创作者"
+    "message": "抓取"
   },
   "creatorFetchBackendRequiredPlaceholder": {
     "message": "请先配置并启用下载后端"
@@ -86,7 +86,7 @@
     "message": "Pawchive 私信"
   },
   "creatorFetchModeTooltip": {
-    "message": "默认模式跳过已下载帖子；全量模式忽略历史；仅链接和 Pawchive 私信模式不下载媒体、不写历史，并由 Chrome 直接下载 TXT"
+    "message": "默认跳过已下载帖子，全量抓取所有帖子。仅链接和 Pawchive 私信模式由 Chrome 导出 TXT，保留原有下载历史。"
   },
   "creatorFetchDmsPawchiveOnly": {
     "message": "私信抓取需要 pawchive.pw 创作者 URL"
@@ -131,7 +131,7 @@
   "relaySetup": { "message": "Relay 部署与 API 说明" },
   "syncConnecting": { "message": "Relay · 正在连接服务器…" },
   "syncSending": { "message": "Relay · 已发送 $1 / $2 条 · 已接收 $3 条" },
-  "syncPulling": { "message": "Relay · 检查云端更新中 · 已接收 $1 条" },
+  "syncPulling": { "message": "Relay · 正在检查更新 · 已接收 $1 条" },
   "syncExport": { "message": "正在导出历史" },
   "syncUpload": { "message": "正在上传历史" },
   "syncSaving": { "message": "正在保存 Gist ID" },
@@ -148,7 +148,7 @@
   "relayCodeCopied": { "message": "已复制本机导入码，请妥善保管。" },
   "relayCopyFailed": { "message": "复制导入码失败，请检查剪贴板权限。" },
   "cloudHelp": {
-    "message": "可使用任何兼容 Relay v3 API 的服务。历史在本机加密后上传，每 5 分钟自动补充缺失的帖子。请单独备份恢复密钥。切换方式前请先断开连接，这会清除本机同步密钥并保留历史。"
+    "message": "下载历史在本机加密，每 5 分钟通过 Relay v3 同步缺少的帖子。请单独备份恢复密钥。断开连接会清除本机同步密钥，保留下载历史。"
   },
   "cloudKey": {
     "message": "共用恢复密钥（kd2- 开头）"
@@ -157,7 +157,7 @@
     "message": "恢复密钥缺失或与此同步库不匹配，请核对备份。"
   },
   "cloudIntegrity": {
-    "message": "密文校验失败，已保留原同步进度。"
+    "message": "加密记录校验失败，请核对同步库和恢复密钥。"
   },
   "cloudServer": {
     "message": "Relay 地址"
@@ -168,6 +168,38 @@
   "cloudConnect": {
     "message": "连接并同步"
   },
+  "cloudQueued": { "message": "等待同步" },
+  "cloudRetryNow": { "message": "重试同步" },
+  "syncOpenSettings": { "message": "打开同步设置" },
+  "syncRefresh": { "message": "刷新同步状态" },
+  "syncStatusUnavailable": { "message": "正在重新读取同步状态…" },
+  "autoResolveChecking": { "message": "正在检查下载器的网盘模块…" },
+  "exportCreatorText": { "message": "导出 TXT" },
+  "syncHelp": { "message": "Relay 自动同步加密的下载历史，Gist 用于手动备份明文记录。" },
+  "historyImportFailed": { "message": "历史导入失败，请重试。" },
+  "historyExportFailed": { "message": "历史导出失败，请重试。" },
+  "historyFileSize": { "message": "单个历史文件最多 64 MiB。" },
+  "historyRecordCount": { "message": "每次最多可导入 100 万条记录。" },
+  "historyChanged": { "message": "下载历史已更新，请重新导出。" },
+  "historyClearFailed": { "message": "清空历史失败，请重新打开设置后重试。" },
+  "historyTaskPending": { "message": "正在等待确认，请先查看任务进度。" },
+  "creatorRequestFailed": { "message": "提交任务失败，请检查创作者链接后重试。" },
+  "creatorRefreshFailed": { "message": "刷新创作者缓存失败，请稍后重试。" },
+  "gistAccessRequired": { "message": "请在同步设置中检查 GitHub 令牌和 Gist 权限。" },
+  "gistIdRequired": { "message": "请在同步设置中填写正确的 Gist ID。" },
+  "gistUploadFailed": { "message": "上传到 Gist 失败，请稍后重试。" },
+  "gistDownloadFailed": { "message": "从 Gist 读取历史失败，请检查备份后重试。" },
+  "gistSaveFailed": { "message": "保存 Gist 设置失败，请检查令牌和 Gist ID。" },
+  "watchFileSize": { "message": "关注列表文件过大，请精简后重试。" },
+  "watchImportFailed": { "message": "导入关注列表失败，请重试。" },
+  "watchExportFailed": { "message": "导出关注列表失败，请重试。" },
+  "watchCheckFailed": { "message": "检查更新失败，请稍后重试。" },
+  "settingsLoadFailed": { "message": "读取设置失败，请重新加载。" },
+  "settingsSaveFailed": { "message": "保存设置失败，请重试。" },
+  "settingsRestoreFailed": { "message": "恢复默认设置失败，请重试。" },
+  "historyFileInvalid": { "message": "请选择 KDownloader 导出的历史 JSON 文件。" },
+  "watchFileInvalid": { "message": "请选择 KDownloader 导出的关注列表 JSON 文件。" },
+  "gistConfigChanged": { "message": "历史已上传。设置有变动，请核对当前的 Gist ID。" },
   "cloudRun": {
     "message": "立即同步"
   },
@@ -181,28 +213,28 @@
     "message": "已同步"
   },
   "cloudBusy": {
-    "message": "正在分批同步，可关闭此页"
+    "message": "正在同步…"
   },
   "cloudInvalid": {
     "message": "请检查 HTTPS 地址和 64 位设备令牌"
   },
   "cloudNetwork": {
-    "message": "同步服务不可用，请检查连接"
+    "message": "连接 Relay 失败，请检查网络后重试。"
   },
   "cloudAuth": {
-    "message": "设备令牌无效或已撤销"
+    "message": "请在同步设置中核对设备令牌。"
   },
   "cloudEpoch": {
-    "message": "云端数据库已变更，请核实后重新连接"
+    "message": "同步库已变更，请核对地址后重新连接。"
   },
   "cloudPermission": {
-    "message": "未获得服务器访问权限，请重新连接并授权"
+    "message": "请重新连接并授权访问 Relay。"
   },
   "cloudPending": {
-    "message": "新增待上传 $1 条"
+    "message": "待上传 $1 条"
   },
   "cloudLast": {
-    "message": "上次完成于 $1"
+    "message": "上次同步 $1"
   },
   "cloudRetry": {
     "message": "下次重试 $1"
@@ -247,7 +279,7 @@
     "message": "API Key"
   },
   "backendApiKeyHelp": {
-    "message": "可选；与 AB 兼容后端配置的 API Key 保持一致。"
+    "message": "后端设置了 API Key 时，在此填入相同的值。"
   },
   "backendApiKeyInvalid": {
     "message": "API Key 必须包含 32 到 256 个可打印 ASCII 字符"
@@ -262,7 +294,7 @@
     "message": "Gopeed 本机地址"
   },
   "backendLoopbackRequired": {
-    "message": "后端地址只能使用 localhost 或 127.0.0.1"
+    "message": "后端地址请填写 localhost 或 127.0.0.1。"
   },
   "gopeedPort": {
     "message": "Gopeed 端口"
@@ -298,9 +330,9 @@
   "downloadFilterSynced": { "message": "已从 TrueDown 同步过滤器" },
   "downloadFilterLocal": { "message": "使用本地过滤器" },
   "downloadFilterSyncConflict": { "message": "同步期间设置已变化，已保留较新的设置" },
-  "downloadFilterSyncFailed": { "message": "TrueDown 同步失败，已保留已保存的过滤器" },
+  "downloadFilterSyncFailed": { "message": "TrueDown 同步失败，正在使用上次保存的过滤器。" },
   "downloadFilterBackendDisabled": { "message": "TrueDown 未启用，使用已保存的过滤器" },
-  "downloadFilterBackendUnsupported": { "message": "当前下载后端不支持 TrueDown 过滤器" },
+  "downloadFilterBackendUnsupported": { "message": "当前后端使用本地过滤器。切换到 ABDM / TrueDown 可同步过滤器。" },
   "downloadFilterExtensionsInvalid": { "message": "请输入最多 128 个有效后缀，以逗号或空格分隔" },
   "externalLinkFilterMode": {
     "message": "外链提取过滤"
@@ -441,7 +473,7 @@
     "message": "历史记录已清除"
   },
   "restoreDefaultsConfirm": {
-    "message": "将高级设置恢复为默认值？下载历史不会被清除。"
+    "message": "将高级设置恢复为默认值吗？下载历史会保留。"
   },
   "clearHistoryConfirm": {
     "message": "这会永久删除本机下载历史并断开历史云同步，云端记录保留。是否继续？"
@@ -689,7 +721,7 @@
     }
   },
   "backendHistoryWarning": {
-    "message": "由于跨域限制，开启后端后下载将由你指定的服务接管。任务成功交付后会被记录为已完成，因此下载记录可能与文件最终落盘状态不完全一致。"
+    "message": "下载器接收任务后，扩展会把帖子标为已下载。文件进度和结果请在下载器中查看。"
   },
   "historyImportProgress": {
     "message": "正在导入 $CURRENT$ / $TOTAL$",
@@ -739,23 +771,23 @@
   "downloadUserAgent": { "message": "媒体下载 User-Agent" },
   "downloadUserAgentSite": { "message": "站点默认" },
   "downloadUserAgentBrowser": { "message": "当前浏览器" },
-  "downloadUserAgentBackend": { "message": "后端默认（不覆写）" },
-  "downloadUserAgentHelp": { "message": "站点默认在 Pawchive 使用 KDownloader 标识。当前浏览器传递本浏览器的完整 UA；后端默认不传 UA 覆写。" },
+  "downloadUserAgentBackend": { "message": "后端默认" },
+  "downloadUserAgentHelp": { "message": "站点默认在 Pawchive 使用 KDownloader 标识。选择当前浏览器会发送完整的浏览器 UA，选择后端默认则由下载器决定。" },
   "downloadForwardCookies": { "message": "携带浏览器 Cookie" },
-  "downloadForwardCookiesHelp": { "message": "仅传递适用于受信任媒体 URL 的 Cookie。浏览器 UA 和 Cookie 可能有助于验证，但不保证通过 Cloudflare。" },
+  "downloadForwardCookiesHelp": { "message": "向下载器传递与受信任媒体网址匹配的 Cookie，供站点验证下载请求。" },
   "dmLinksMode": { "message": "抓取页面或创作者时同时处理 Pawchive DM 链接" },
   "dmLinksOff": { "message": "不读取 DM" },
   "dmLinksExtract": { "message": "提取全部 DM 链接到 TXT" },
   "dmLinksNew": { "message": "仅处理未提取过的链接" },
   "linksSkipExtracted": { "message": "跳过帖子中已提取过的链接" },
-  "linkHistoryHelp": { "message": "帖子和 DM 共用本地记录。派发成功或失败均记录；未处理链接在开启自动解析后交给后端。没有密钥的 MEGA 链接继续保留在 TXT，不标记为已提取。恢复设置默认值不会清空记录。" },
+  "linkHistoryHelp": { "message": "帖子和私信共用本机记录，派发成功和失败都会记录。缺少密钥的 MEGA 链接保留在 TXT 中，补齐密钥后可再提取。恢复默认设置时保留记录。" },
   "linkHistoryInput": { "message": "标记为已提取的完整链接（每行一个）" },
   "linkHistoryMark": { "message": "标记为已提取" },
   "linkHistoryRemove": { "message": "允许这些链接重新处理" },
   "linkHistoryUpdated": { "message": "已更新 $1 条完整链接；不完整或无效链接未记录。" },
-  "autoResolveHelp": { "message": "开启前检测后端能力。Google Drive、Dropbox 链接交由后端解析，未接管的链接仍可手动下载。" },
-  "autoResolveUnavailable": { "message": "当前后端不支持自动解析、没有启用网盘模块，或暂时无法连接。" },
-  "autoResolveTextSection": { "message": "已交由后端自动解析（不代表文件已下载完成）" },
+  "autoResolveHelp": { "message": "开启时检查下载器的网盘模块。Google Drive、Dropbox 和 MediaFire 链接交给下载器解析，其余链接可手动下载。" },
+  "autoResolveUnavailable": { "message": "请检查下载器连接，并启用 Google Drive、Dropbox 或 MediaFire 模块。" },
+  "autoResolveTextSection": { "message": "已提交下载器解析的链接" },
   "historyImportFinalizing": {
     "message": "正在与本地历史记录合并…"
   }

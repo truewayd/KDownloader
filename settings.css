@@ -1,4 +1,8 @@
 /* Settings layout; controls, tokens, notifications and motion live in shared/ui.css. */
+@media (min-width: 721px) {
+  html { scroll-padding-bottom: calc(var(--kd-control-height) + 52px); }
+}
+
 .shell {
   width: 100%;
   max-width: 1168px;
@@ -88,7 +92,29 @@
   margin-top: var(--kd-space-3);
 }
 
-#sync-provider,
+.sync-choice,
+.sync-feedback {
+  display: grid;
+  align-items: center;
+  gap: var(--kd-space-3);
+  min-width: 0;
+}
+
+.sync-choice { grid-template-columns: minmax(0, 320px) minmax(0, 1fr); }
+.sync-feedback { grid-template-columns: minmax(0, 1fr) auto; }
+.sync-feedback .button-row { grid-column: auto; }
+#history-sync .sync-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#history-sync .sync-fields.is-connected { grid-template-columns: minmax(0, 320px) minmax(0, 1fr); align-items: end; }
+.sync-fields.is-connected .sync-feedback { grid-column: auto; }
+
+@media (max-width: 900px) {
+  #history-sync .sync-fields.is-connected { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 720px) {
+  .sync-choice, .sync-feedback, #history-sync .sync-fields { grid-template-columns: minmax(0, 1fr); }
+}
+
 #relay-entry {
   max-width: 320px;
 }
@@ -102,7 +128,9 @@
   color: var(--kd-error-text);
 }
 
-#relay-code-preview:empty {
+#relay-code-preview:empty,
+#sync-read-error:empty,
+#resolve-probe-status:empty {
   display: none;
 }
 

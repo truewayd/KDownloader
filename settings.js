@@ -16,6 +16,7 @@ let settingsLoadGeneration = 0;
 const MAX_WATCH_STORAGE_BYTES = 4 * 1024 * 1024;
 const MAX_WATCH_IMPORT_FILE_BYTES = MAX_WATCH_STORAGE_BYTES + 1024;
 let settingsLoaded = false;
+let resolutionProbe = null;
 let settingsRequestSequence = 0;
 let settingsOperationPending = false;
 let downloadFilterConfig = null;
@@ -117,7 +118,7 @@ function updateBackendVisibility() {
   const enabled = !!$("backend-enabled")?.checked;
   if ($("backend-context-menu")) $("backend-context-menu").disabled = !enabled || backendType !== "abdm";
   if ($("backend-auto-resolve")) {
-    $("backend-auto-resolve").disabled = !enabled || backendType !== "abdm";
+    $("backend-auto-resolve").disabled = !!resolutionProbe || !enabled || backendType !== "abdm";
     if (!enabled || backendType !== "abdm") $("backend-auto-resolve").checked = false;
   }
   $("backend-details")?.classList.toggle("kd-hidden", !enabled);
@@ -362,9 +363,16 @@ async function importWatchList(file) {
   return true;
 }
 
-let cloudTimer;
-let cloudRequest = 0;
+const cloudError = KDUI.syncError;
 const renderSyncProgress = KDUI.createSyncProgress($("sync-progress"));
+let cloudRunning = false;
+const cloudReader = KDUI.createSyncReader(renderCloud, () => {
+  renderSyncProgress({});
+  $("sync-read-error").textContent = t("syncStatusUnavailable");
+  $("cloud-status").classList.add("kd-hidden");
+  $("sync-provider").disabled = true;
+}, { idle: 30000 });
+const loadCloudStatus = cloudReader.refresh;
 let relayEntry = "code";
 let relayPreview = null;
 let previewRevision = 0;
@@ -432,22 +440,19 @@ async function copyRelayCode() {
   }
 }
 
-function cloudError(code) {
-  if (code === "code") return t("relayCodeInvalid");
-  if (code === "changed" || code === "busy") return t("syncConflict");
-  if (code === "key") return t("cloudWrongKey");
-  if (code === "integrity") return t("cloudIntegrity");
-  const keys = { invalid: "cloudInvalid", auth: "cloudAuth", permission: "cloudPermission", epoch: "cloudEpoch" };
-  return t(Object.hasOwn(keys, code) ? keys[code] : "cloudNetwork");
-}
-
 function renderCloud(status) {
-  clearTimeout(cloudTimer);
   const connected = status.enabled;
+  $("sync-read-error").textContent = "";
+  $("cloud-status").classList.remove("kd-hidden");
+  const help = t(status.provider === "relay" ? "cloudHelp" : status.provider === "gist" ? "gistHelp" : "syncHelp");
+  if ($("sync-help").textContent !== help) $("sync-help").textContent = help;
+  $("relay-setup").classList.toggle("kd-hidden", status.provider !== "relay");
   setValue("sync-provider", status.provider);
   $("sync-provider").disabled = connected || !!status.gistStage;
   $("relay-fields").classList.toggle("kd-hidden", status.provider !== "relay");
+  $("relay-fields").classList.toggle("is-connected", Boolean(connected));
   $("gist-fields").classList.toggle("kd-hidden", status.provider !== "gist");
+  $("gist-fields").inert = Boolean(status.gistStage);
   if (connected || status.provider !== "relay") {
     clearRelayCode();
     relayEntry = "code";
@@ -459,42 +464,19 @@ function renderCloud(status) {
   if (connected) $("cloud-origin").value = status.origin;
   renderRelayEntry(connected);
   for (const id of ["cloud-run", "cloud-disconnect"]) $(id).classList.toggle("kd-hidden", !connected);
-  const text = $("cloud-status");
-  if (!connected) {
-    text.textContent = t("cloudOff");
-    return;
-  }
-  const busy = status.running || !status.seeded || status.more || status.pending;
-  const parts = [status.error ? cloudError(status.error) : t(busy ? "cloudBusy" : "cloudReady")];
-  if (status.pending) parts.push(t("cloudPending", [String(status.pending)]));
-  if (status.lastSuccess) parts.push(t("cloudLast", [new Date(status.lastSuccess).toLocaleString()]));
-  if (status.retryAt) parts.push(t("cloudRetry", [new Date(status.retryAt).toLocaleTimeString()]));
-  text.textContent = parts.join(" · ");
-  cloudTimer = setTimeout(loadCloudStatus, busy && !status.error ? 2000 : 30000);
-}
-
-async function loadCloudStatus() {
-  const request = ++cloudRequest;
-  try {
-    const { status } = await sendMessage({ action: "historySync.status" });
-    if (request === cloudRequest) renderCloud(status);
-  } catch {
-    if (request !== cloudRequest) return;
-    renderSyncProgress({});
-    $("cloud-status").textContent = t("cloudNetwork");
-    $("sync-provider").disabled = true;
-    cloudTimer = setTimeout(loadCloudStatus, 5000);
-  }
+  const { state } = KDUI.renderSyncSummary($("cloud-status"), status);
+  cloudRunning = state === "running";
+  $("cloud-run").querySelector("span").textContent = t(state === "error" ? "cloudRetryNow" : "cloudRun");
+  KDUI.setBusyState($("cloud-run"), cloudRunning);
 }
 
 async function selectSyncProvider() {
-  ++cloudRequest;
-  clearTimeout(cloudTimer);
+  cloudReader.invalidate();
   try {
     const { status } = await sendMessage({
       action: "historySync.select", provider: $("sync-provider").value,
     }, 7000, { retries: 0 });
-    renderCloud(status);
+    cloudReader.publish(status);
   } catch {
     await loadCloudStatus();
     showToast(t("syncConflict"), "error");
@@ -502,8 +484,7 @@ async function selectSyncProvider() {
 }
 
 async function cloudAction(action) {
-  ++cloudRequest;
-  clearTimeout(cloudTimer);
+  cloudReader.invalidate();
   try {
     let config;
     if (action === "connect") {
@@ -511,17 +492,18 @@ async function cloudAction(action) {
       const granted = await chrome.permissions.request({ origins: [config.origin + "/*"] });
       if (!granted) throw Error("permission");
     }
-    $("cloud-status").textContent = t("cloudBusy");
-    if (action !== "disconnect") renderSyncProgress({ connecting: true });
+    if (action !== "disconnect") {
+      KDUI.renderSyncSummary($("cloud-status"), { enabled: true, running: true });
+      renderSyncProgress({ connecting: true });
+    }
     let { status } = await sendMessage({ action: "historySync." + action, config }, 22000, { retries: 0 });
     if (action === "connect" && (!status.seeded || status.pending || status.more)) {
-      renderCloud(status);
-      clearTimeout(cloudTimer);
+      cloudReader.publish(status);
       ({ status } = await sendMessage({ action: "historySync.run" }, 22000, { retries: 0 }));
     }
-    renderCloud(status);
-    if (status.error) showToast(cloudError(status.error), "error");
-    else showToast(t(!status.enabled ? "cloudOff" : status.more || status.running || !status.seeded || status.pending ? "cloudBusy" : "cloudReady"));
+    cloudReader.publish(status);
+    const summary = KDUI.syncSummary(status);
+    showToast(summary.title, summary.state === "error" ? "error" : "success");
   } catch (error) {
     await loadCloudStatus();
     showToast(cloudError(error.message), "error");
@@ -589,6 +571,7 @@ async function saveCreators() {
 async function loadAll() {
   const generation = ++settingsLoadGeneration;
   settingsLoaded = false;
+  if (resolutionProbe) setResolutionProbe(null);
   setSaveAvailable(false);
   try {
     $("save-status").textContent = t("statusLoading");
@@ -610,13 +593,13 @@ async function loadAll() {
   } catch (err) {
     if (!isCurrentLoad(generation)) return false;
     console.error("[Settings] load failed", err);
-    showToast(err.message || "Load failed", "error");
+    showToast(t("settingsLoadFailed"), "error");
     return false;
   }
 }
 
 async function saveAll() {
-  if (!settingsLoaded) {
+  if (!settingsLoaded || resolutionProbe) {
     showToast(t("statusLoading"), "error");
     return;
   }
@@ -644,7 +627,7 @@ async function saveAll() {
       }
     } catch (err) {
       console.error("[Settings] save failed", err);
-      showToast(err.message || "Save failed", "error");
+      showToast(err.message || t("settingsSaveFailed"), "error");
     }
   });
 }
@@ -666,7 +649,7 @@ async function restoreDefaults(button) {
       await loadAll();
       showToast(t("defaultsRestored"));
     } catch (err) {
-      showToast(err.message || "Restore failed", "error");
+      showToast(t("settingsRestoreFailed"), "error");
     }
   });
 }
@@ -715,44 +698,54 @@ async function updateCreatorCache(host, labelId) {
         loadCreatorSummary().catch(() => {});
       }, 1200);
     } catch (err) {
-      showToast(err.message || "Refresh failed", "error");
+      showToast(KDUI.actionError(err, "creatorRefreshFailed"), "error");
     }
   });
 }
 
+function setResolutionProbe(probe) {
+  resolutionProbe = probe;
+  updateBackendVisibility();
+  KDUI.setBusyState($("backend-auto-resolve"), Boolean(probe), { manageDisabled: false });
+  $("resolve-probe-status").textContent = probe ? t("autoResolveChecking") : "";
+  setSaveAvailable(settingsLoaded && !probe);
+}
+
+function invalidateProbe() {
+  $("backend-auto-resolve").checked = false;
+  setResolutionProbe(null);
+}
+
+async function checkResolution() {
+  const control = $("backend-auto-resolve");
+  if (!control.checked || resolutionProbe) return;
+  const probe = {};
+  control.checked = false;
+  setResolutionProbe(probe);
+  try {
+    await sendMessage({ action: "backend.probeAutoResolve", config: backendFormConfig() }, 10000, { retries: 0 });
+    if (resolutionProbe === probe) control.checked = true;
+  } catch (error) {
+    if (resolutionProbe === probe) showToast(error.message, "error");
+  } finally {
+    if (resolutionProbe === probe) setResolutionProbe(null);
+  }
+}
+
 function bindEvents() {
-  $("backend-type-abdm")?.addEventListener("click", () => setBackendType("abdm"));
-  $("backend-type-gopeed")?.addEventListener("click", () => setBackendType("gopeed"));
-  $("backend-enabled")?.addEventListener("change", updateBackendVisibility);
+  for (const type of ["abdm", "gopeed"]) {
+    $("backend-type-" + type).addEventListener("click", () => {
+      if (backendType === type) return;
+      setBackendType(type);
+      invalidateProbe();
+    });
+  }
   $('link-history-mark')?.addEventListener('click', event => editLinkHistory(event.currentTarget, false));
   $('link-history-remove')?.addEventListener('click', event => editLinkHistory(event.currentTarget, true));
-  let probeGeneration = 0;
-  const invalidateProbe = () => {
-    probeGeneration++;
-    $("backend-auto-resolve").checked = false;
-    updateBackendVisibility();
-  };
   for (const id of ["backend-host", "backend-port", "backend-protocol", "backend-api-key", "backend-enabled"]) {
     $(id)?.addEventListener("input", invalidateProbe);
   }
-  for (const id of ["backend-type-abdm", "backend-type-gopeed"]) $(id)?.addEventListener("click", invalidateProbe);
-  $("backend-auto-resolve")?.addEventListener("change", async () => {
-    const control = $("backend-auto-resolve");
-    const generation = ++probeGeneration;
-    const loadGeneration = settingsLoadGeneration;
-    if (!control.checked) return;
-    control.checked = false;
-    KDUI.setBusyState(control, true);
-    try {
-      await sendMessage({ action: "backend.probeAutoResolve", config: backendFormConfig() }, 10000, { retries: 0 });
-      if (generation === probeGeneration && loadGeneration === settingsLoadGeneration) control.checked = true;
-    } catch (error) {
-      if (generation === probeGeneration) showToast(error.message, "error");
-    } finally {
-      updateBackendVisibility();
-      KDUI.setBusyState(control, false, { manageDisabled: false });
-    }
-  });
+  $("backend-auto-resolve")?.addEventListener("change", checkResolution);
   $("download-filter-mode")?.addEventListener("change", () => {
     if ($("download-filter-mode").value === "custom" && downloadFilterConfig?.excludedExtensions === null && !downloadFilterCustomEdited) {
       $("download-filter-extensions").value = (downloadFilterConfig.projectExtensions || []).join(", ");
@@ -780,7 +773,7 @@ function bindEvents() {
         );
         showToast(t("watchCheckStarted"));
       } catch (err) {
-        showToast(err.message || "Check failed", "error");
+        showToast(KDUI.actionError(err, "watchCheckFailed"), "error");
       }
     });
   });
@@ -790,7 +783,7 @@ function bindEvents() {
         await exportWatchList();
         showToast(t("watchExported"));
       } catch (err) {
-        showToast(err.message || "Export failed", "error");
+        showToast(KDUI.actionError(err, "watchExportFailed"), "error");
       }
     });
   });
@@ -800,7 +793,7 @@ function bindEvents() {
       const imported = await withSettingsOperation($('watch-import'), () => importWatchList(event.target.files?.[0]));
       if (imported) showToast(t("watchImported"));
     } catch (err) {
-      showToast(err.message || "Import failed", "error");
+      showToast(KDUI.actionError(err, "watchImportFailed"), "error");
     } finally {
       event.target.value = "";
     }
@@ -833,7 +826,9 @@ function bindEvents() {
   });
   for (const action of ["connect", "run", "disconnect"]) {
     $("cloud-" + action)?.addEventListener("click", event => {
-      withBusyButton(event.currentTarget, () => cloudAction(action));
+      withBusyButton(event.currentTarget, () => cloudAction(action)).finally(() => {
+        KDUI.setBusyState($("cloud-run"), cloudRunning);
+      });
     });
   }
   $("gist-upload")?.addEventListener("click", (event) => {
@@ -844,7 +839,7 @@ function bindEvents() {
         setValue("gist-id", result.gistId);
         showToast(t("gistUploaded"));
       } catch (err) {
-        showToast(err.message || "Upload failed", "error");
+        showToast(KDUI.actionError(err, "gistUploadFailed"), "error");
       }
     });
   });
@@ -854,7 +849,7 @@ function bindEvents() {
         await saveGist();
         showToast(t("gistConfigSaved"));
       } catch (err) {
-        showToast(err.message || "Save failed", "error");
+        showToast(KDUI.actionError(err, "gistSaveFailed"), "error");
       }
     });
   });
@@ -865,7 +860,7 @@ function bindEvents() {
         const { result } = await sendMessage({ action: "gist.download" }, 150000, { retries: 0 });
         showToast(t("historyMerged", [String(result.summary.added), String(result.summary.skipped)]));
       } catch (err) {
-        showToast(err.message || "Download failed", "error");
+        showToast(KDUI.actionError(err, "gistDownloadFailed"), "error");
       }
     });
   });
@@ -885,7 +880,7 @@ function bindEvents() {
         await loadCloudStatus();
         showToast(t("historyCleared"));
       } catch (err) {
-        showToast(err.message || "Clear failed", "error");
+        showToast(t("historyClearFailed"), "error");
       }
     });
   });

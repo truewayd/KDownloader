@@ -12,7 +12,7 @@ test("extension and desktop icon consumers resolve the same licensed SVG shapes"
   const extension = await read("shared/icons.svg");
   const desktop = await read("truedown/web/icons.svg");
   const extensionSymbols = symbols(extension), desktopSymbols = symbols(desktop);
-  assert.deepEqual([...extensionSymbols.keys()].sort(), ["check", "circle-alert", "clock", "cloud", "database", "download", "filter", "info", "notification-announcement", "notification-error", "notification-info", "notification-success", "notification-warning", "refresh", "reset", "save", "search", "server", "trash", "upload"]);
+  assert.deepEqual([...extensionSymbols.keys()].sort(), ["check", "circle-alert", "clock", "cloud", "database", "download", "filter", "info", "notification-announcement", "notification-error", "notification-info", "notification-success", "notification-warning", "refresh", "reset", "save", "search", "server", "settings", "trash", "upload"]);
   for (const [id, body] of extensionSymbols) assert.equal(desktopSymbols.get(id), body, `Icon ${id} must be identical across products`);
   for (const source of [extension, desktop]) {
     assert.match(source, /Copyright \(c\) 2026 Lucide Icons and Contributors/);

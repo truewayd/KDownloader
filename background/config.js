@@ -209,7 +209,7 @@ export function saveBackendConfig(cfg) {
 export async function probeAutoResolve(config) {
   const backend = normalizeBackendConfig(config);
   const unavailable = () => new Error(globalThis.chrome?.i18n?.getMessage('autoResolveUnavailable')
-    || 'This backend does not support automatic link resolution, or is unavailable.');
+    || 'Check the downloader connection and enable a Google Drive, Dropbox or MediaFire module.');
   if (!backend.enabled || backend.backendType !== 'abdm') throw unavailable();
   try {
     const response = await fetch(`${backend.protocol}://${backend.host}:${backend.port}/integrations/kdownloader/v1/capabilities`, {

@@ -140,10 +140,11 @@ function setCreatorFetchAvailability(config) {
         creatorUrlInput.placeholder = fetchReady ? readyPlaceholder : t("creatorFetchBackendRequiredPlaceholder");
     }
     if (!creatorFetchBtn) return;
-    setIconButton(creatorFetchBtn, fetchReady ? "icon-download" : "icon-server", fetchReady ? t("creatorFetchAction") : t("settingsAction"));
+    const label = t(directMode ? "exportCreatorText" : fetchReady ? "creatorFetchAction" : "settingsAction");
+    setIconButton(creatorFetchBtn, fetchReady ? "icon-download" : "icon-settings", label);
     creatorFetchBtn.classList.toggle("primary", fetchReady);
     creatorFetchBtn.classList.toggle("secondary", !fetchReady);
-    creatorFetchBtn.dataset.tooltip = fetchReady ? t("creatorFetchTooltip") : t("openSettingsTooltip");
+    creatorFetchBtn.dataset.tooltip = directMode ? label : fetchReady ? t("creatorFetchTooltip") : t("openSettingsTooltip");
 }
 
 async function loadBackendState() {
@@ -159,27 +160,15 @@ async function loadBackendState() {
     }
 }
 
-async function loadFeatureVisibility() {
+async function loadCreatorVisibility() {
     const revision = ++featureReadRevision;
-    const [creatorsResult, gistResult] = await Promise.allSettled([
-        safeSendMessage({ action: "creators.ensureRuleState" }, 3000, { retries: 1, retryDelay: 200 }),
-        safeSendMessage({ action: "gist.getConfig" }, 3000, { retries: 1, retryDelay: 200 }),
-    ]);
-    if (revision !== featureReadRevision) return;
-    if (creatorsResult.status === "fulfilled") {
-        const creators = creatorsResult.value;
-        searchCachePanel?.classList.toggle("kd-hidden", !creators.enabled);
-    } else {
-        console.warn("[Popup] creators.ensureRuleState failed", creatorsResult.reason);
-        searchCachePanel?.classList.add("kd-hidden");
-    }
-
-    if (gistResult.status === "fulfilled") {
-        const gist = gistResult.value;
-        gistPanel?.classList.toggle("kd-hidden", !(gist.config && gist.config.enabled));
-    } else {
-        console.warn("[Popup] gist.getConfig failed", gistResult.reason);
-        gistPanel?.classList.add("kd-hidden");
+    try {
+        const { enabled } = await safeSendMessage({ action: "creators.ensureRuleState" }, 3000, { retries: 1, retryDelay: 200 });
+        if (revision === featureReadRevision) searchCachePanel.classList.toggle("kd-hidden", !enabled);
+    } catch (error) {
+        if (revision !== featureReadRevision) return;
+        console.warn("[Popup] creators.ensureRuleState failed", error);
+        searchCachePanel.classList.add("kd-hidden");
     }
 }
 
@@ -195,7 +184,7 @@ async function loadStats() {
             ? `${(bytes / (1024 * 1024)).toFixed(2)} MB`
             : `${(bytes / 1024).toFixed(2)} KB`;
         const recordCount = (loadStats._formatter ||= new Intl.NumberFormat()).format(records);
-        storageUsed.textContent = !bytes && records ? recordCount : `${size} · ${recordCount}`;
+        storageUsed.textContent = bytes ? `${size} · ${recordCount}` : `${t("historyTitle")} · ${recordCount}`;
         const tooltip = `${t("historyTitle")}: ${recordCount}`;
         if (storageUsed.dataset) storageUsed.dataset.tooltip = tooltip;
         else storageUsed.title = tooltip;
@@ -312,7 +301,7 @@ async function exportData() {
         showSuccess(t("historyExported"));
     } catch (err) {
         console.error("[Popup] export failed", err);
-        showError(`Export failed: ${err.message}`);
+        if (!/^User cancell?ed/i.test(err.message)) showError(KDUI.actionError(err, "historyExportFailed"));
     } finally {
         if (objectUrl) setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
         endLoading();
@@ -437,7 +426,7 @@ async function importData(file) {
             ).catch(() => {});
         }
         console.error("[Popup] import failed", err);
-        showError(`Import failed: ${err.message}`);
+        showError(KDUI.actionError(err, "historyImportFailed"));
     } finally {
         endLoading();
     }
@@ -484,11 +473,11 @@ async function handleCreatorFetchClick() {
         );
         if (!ack || (!ack.accepted && !ack.success)) throw new Error("No ack");
         showSuccess(t("taskAdded"));
-        creatorUrlInput.value = "";
+        if (creatorUrlInput.value.trim() === urlStr) creatorUrlInput.value = "";
         setCreatorFetchAvailability({ enabled: backendReady });
     } catch (err) {
         console.error("[Popup] creator.fetch failed", err);
-        showError(`Creator Fetch failed: ${err.message}`);
+        showError(KDUI.actionError(err, "creatorRequestFailed"));
     }
 }
 
@@ -502,7 +491,7 @@ async function updateCreatorsCache(host) {
         );
         showSuccess(t("cacheRefreshStarted"));
     } catch (err) {
-        showError(`Cache failed: ${err.message}`);
+        showError(KDUI.actionError(err, "creatorRefreshFailed"));
     } finally {
         endLoading();
     }
@@ -513,7 +502,7 @@ async function uploadToGist() {
         await safeSendMessage({ action: "gist.upload" }, 150000, { retries: 0 });
         showSuccess(t("gistUploaded"));
     } catch (err) {
-        showError(`Upload failed: ${err.message}`);
+        showError(KDUI.actionError(err, "gistUploadFailed"));
     }
 }
 
@@ -522,23 +511,91 @@ async function downloadFromGist() {
         const response = await safeSendMessage({ action: "gist.download" }, 150000, { retries: 0 });
         await showImportResult(response.result?.summary);
     } catch (err) {
-        showError(`Download failed: ${err.message}`);
+        showError(KDUI.actionError(err, "gistDownloadFailed"));
     }
 }
 
-const renderSyncProgress = KDUI.createSyncProgress(document.getElementById("sync-progress"));
-let syncRevision = 0;
-async function refreshSyncProgress() {
-    const revision = ++syncRevision;
+const syncProgress = document.getElementById("sync-progress");
+const renderSyncProgress = KDUI.createSyncProgress(syncProgress);
+const relayPanel = document.getElementById("popup-relay");
+const relayStatus = document.getElementById("popup-relay-status");
+const relayButton = document.getElementById("popup-relay-run");
+let relayAction = "", syncRequested = false, relayRunning = false;
+let gistRequested = false, gistRunning = false;
+
+function updateGistButtons() {
+    gistUploadBtn.disabled = gistDownloadBtn.disabled = gistRequested || gistRunning;
+}
+
+async function runPopupGist(button, operation) {
+    if (gistRequested || gistRunning) return;
+    gistRequested = true;
+    popupSync.invalidate();
+    updateGistButtons();
     try {
-        const { status } = await safeSendMessage({ action: "historySync.status" });
-        if (revision === syncRevision) renderSyncProgress(status);
-    } catch {
-        if (revision === syncRevision) renderSyncProgress({});
+        await KDUI.withBusyButton(button, operation);
+    } finally {
+        gistRequested = false;
+        updateGistButtons();
+        await popupSync.refresh();
     }
 }
 
+function renderPopupSync(status) {
+    gistPanel.classList.toggle("kd-hidden", status.provider !== "gist");
+    gistRunning = Boolean(status.gistStage);
+    updateGistButtons();
+    if (status.gistStage && syncProgress.parentElement !== gistPanel) gistPanel.append(syncProgress);
+    if (status.enabled && syncProgress.parentElement !== relayPanel) relayButton.before(syncProgress);
+    renderSyncProgress(status.gistStage || status.running ? status : {});
+    const connected = status.enabled && status.provider === "relay";
+    relayPanel.classList.toggle("kd-hidden", !connected);
+    relayRunning = Boolean(connected && status.running);
+    relayAction = "";
+    if (!connected) return;
+    relayStatus.classList.toggle("kd-hidden", relayRunning);
+    const { state } = KDUI.renderSyncSummary(relayStatus, status, true);
+    const setup = state === "error" && ["permission", "auth", "key", "integrity", "epoch", "invalid"].includes(status.error);
+    relayAction = setup ? "settings" : status.error === "status" ? "refresh" : "run";
+    const label = t(setup ? "syncOpenSettings" : relayAction === "refresh" ? "syncRefresh" :
+        relayRunning ? "cloudBusy" : status.error ? "cloudRetryNow" : "cloudRun");
+    relayButton.setAttribute("aria-label", label);
+    relayButton.dataset.tooltip = label;
+    relayButton.querySelector("use").setAttribute("href", "../shared/icons.svg#icon-" + (setup ? "settings" : "refresh"));
+    KDUI.setBusyState(relayButton, syncRequested || relayRunning);
+}
+
+const popupSync = KDUI.createSyncReader(renderPopupSync, () => {
+    if (relayAction) renderPopupSync({ provider: "relay", enabled: true, error: "status" });
+    else renderPopupSync({});
+});
+
+async function runPopupSync() {
+    if (!relayAction || syncRequested || relayRunning) return;
+    if (relayAction === "settings") {
+        await chrome.tabs.create({ url: chrome.runtime.getURL("settings.html#history-sync") });
+        return;
+    }
+    syncRequested = true;
+    popupSync.invalidate();
+    KDUI.setBusyState(relayButton, true);
+    try {
+        if (relayAction === "refresh") return await popupSync.refresh();
+        const { status } = await safeSendMessage({ action: "historySync.run" }, 22000, { retries: 0 });
+        popupSync.publish(status);
+        if (KDUI.syncSummary(status).state === "ready") showSuccess(t("cloudReady"));
+    } catch (error) {
+        showError(KDUI.syncError(error.message));
+        await popupSync.refresh();
+    } finally {
+        syncRequested = false;
+        KDUI.setBusyState(relayButton, relayRunning);
+    }
+}
+
+let globalProgressRevision = 0;
 function renderGlobalProgress(total, processed, acked) {
+    globalProgressRevision++;
     if (!globalProgressEl || !globalProgressFill || !globalProgressLabel) return;
     total = Number(total || 0);
     processed = Number(processed || 0);
@@ -557,8 +614,7 @@ function renderGlobalProgress(total, processed, acked) {
 chrome.runtime.onMessage.addListener((message) => {
     if (!message || !message.action) return;
     if (message.action === "historySyncChanged") {
-        refreshSyncProgress();
-        if (message.providerChanged) loadFeatureVisibility();
+        popupSync.refresh();
     }
     if (message.action === "globalProgress") {
         renderGlobalProgress(message.total, message.processed, message.acked);
@@ -576,12 +632,8 @@ function scheduleLoadStats() {
 
 chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "sync" && changes[BACKEND_CONFIG_KEY]) loadBackendState();
-    if (
-        (area === "sync" && changes[GIST_CONFIG_KEY]) ||
-        (area === "local" && changes[CREATORS_OVERRIDE_ENABLED_KEY])
-    ) {
-        loadFeatureVisibility();
-    }
+    if (area === "sync" && changes[GIST_CONFIG_KEY]) popupSync.refresh();
+    if (area === "local" && changes[CREATORS_OVERRIDE_ENABLED_KEY]) loadCreatorVisibility();
     if (area === "local" && changes[GLOBAL_PROGRESS_KEY]?.newValue) {
         const snap = changes[GLOBAL_PROGRESS_KEY].newValue;
         renderGlobalProgress(snap.total, snap.processed, snap.acked);
@@ -596,7 +648,10 @@ fileInput?.addEventListener("change", async (event) => {
     if (file) await KDUI.withBusyButton(importBtn, () => importData(file));
     event.target.value = "";
 });
-creatorFetchBtn?.addEventListener("click", () => KDUI.withBusyButton(creatorFetchBtn, handleCreatorFetchClick));
+document.getElementById("creator-fetch-form").addEventListener("submit", event => {
+    event.preventDefault();
+    if (!creatorFetchBtn.disabled) KDUI.withBusyButton(creatorFetchBtn, handleCreatorFetchClick);
+});
 creatorFetchMode?.addEventListener("change", () => setCreatorFetchAvailability({ enabled: backendReady }));
 siteSearchForm?.addEventListener("submit", handleSiteSearch);
 creatorsUpdateCoomer?.addEventListener("click", () =>
@@ -605,16 +660,21 @@ creatorsUpdateCoomer?.addEventListener("click", () =>
 creatorsUpdateKemono?.addEventListener("click", () =>
     KDUI.withBusyButton(creatorsUpdateKemono, () => updateCreatorsCache("kemono.cr"))
 );
-gistUploadBtn?.addEventListener("click", () => KDUI.withBusyButton(gistUploadBtn, uploadToGist));
-gistDownloadBtn?.addEventListener("click", () => KDUI.withBusyButton(gistDownloadBtn, downloadFromGist));
+gistUploadBtn?.addEventListener("click", () => runPopupGist(gistUploadBtn, uploadToGist));
+gistDownloadBtn?.addEventListener("click", () => runPopupGist(gistDownloadBtn, downloadFromGist));
+relayButton.addEventListener("click", runPopupSync);
+const openSettings = document.getElementById("open-settings");
+openSettings.addEventListener("click", openOptionsPage);
+openSettings.disabled = false;
 
 loadStats();
 loadBackendState();
-loadFeatureVisibility();
-refreshSyncProgress();
+loadCreatorVisibility();
+popupSync.refresh();
+const initialProgressRevision = globalProgressRevision;
 safeSendMessage({ action: "status.getGlobalProgress" }, 3000, { retries: 1, retryDelay: 200 })
     .then((response) => {
-        if (response && response.progress) {
+        if (initialProgressRevision === globalProgressRevision && response?.progress) {
             renderGlobalProgress(response.progress.total, response.progress.processed, response.progress.acked);
         }
     })

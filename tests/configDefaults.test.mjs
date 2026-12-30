@@ -59,11 +59,11 @@ test('auto resolution requires an authenticated versioned capability handshake b
     assert.equal(options.headers['X-Api-Key'], config.apiKey);
     return new Response('{}');
   });
-  await assert.rejects(saveBackendConfig(config), /does not support/);
+  await assert.rejects(saveBackendConfig(config), /enable a Google Drive, Dropbox or MediaFire module/);
   assert.equal(data.sync.backendConfig, undefined);
   t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({ protocol: 'kdownloader.resolve', version: 1, resolve: true, modules: [{ id: 'dropbox', enabled: true }] })));
   assert.equal((await saveBackendConfig(config)).autoResolve, true);
-  await assert.rejects(probeAutoResolve({ ...config, backendType: 'gopeed' }), /does not support/);
+  await assert.rejects(probeAutoResolve({ ...config, backendType: 'gopeed' }), /enable a Google Drive, Dropbox or MediaFire module/);
   assert.equal(calls, 1);
 });
 

@@ -512,6 +512,7 @@ test("settings keep save success and failure visible after the busy state ends",
   const context = vm.createContext({
     $: () => status,
     settingsLoaded: true,
+    resolutionProbe: null,
     t: (key) => key,
     withBusyButton: (_button, task) => task(),
     downloadRulesFormConfig: () => { if (validationFailure) throw validationFailure; },
