@@ -87,6 +87,17 @@ test('composed status sentences do not get swallowed by template placeholders',(
  assert.equal(api.t('当前使用 NEXT v3.0.8。 尚未安装 NEXT。',true),'Using NEXT v3.0.8. NEXT is not installed.');
  api.setLanguage('zh-CN');assert.equal(api.t(status,true),status);
 });
+test('task confirmations show the task ID or record count without protocol tokens', () => {
+ const {api,context}=runtime('en');
+ const source=readFileSync(new URL('app.js',web),'utf8');
+ vm.runInContext(source.slice(source.indexOf('function formatStartOutcome('),source.indexOf('function buildStartBody(')),context);
+ assert.equal(context.formatStartOutcome('OK 123',false),'已创建任务 #123');
+ assert.equal(api.t(context.formatStartOutcome('OK 123',false),true),'Created task #123');
+ assert.equal(context.formatStartOutcome('OK 42 DUPLICATE',true),'已复用原记录并检查更新');
+ assert.equal(context.formatStartOutcome('OK 3 FILES 1 FILTERED',false),'目录解析完成：加入 3 个文件，过滤 1 个');
+ assert.equal(api.t('已清除 1 条已完成任务记录',true),'Cleared 1 completed task from the list');
+ assert.equal(api.t('已清除 5 条已完成任务记录',true),'Cleared 5 completed tasks from the list');
+});
 test('group labels and menu wording follow language changes',()=>{
  const {api}=runtime('zh-CN');
  assert.equal(api.t('调整此分组'),'编辑分组');

@@ -449,7 +449,7 @@ function configureTaskForm() {
 	els.mTorrentFile.value = "";
 	els.mTorrentFile.disabled = false;
   if (typeof updateTorrentSelection === "function") updateTorrentSelection();
-  els.modalEyebrow.textContent = "New download";
+  els.modalEyebrow.textContent = "新建下载";
   els.modalTitle.textContent = "新建下载任务";
   els.submitTaskBtn.textContent = "开始下载";
   els.mLink.rows = 3;
@@ -509,7 +509,7 @@ function closeModal() {
 function showDialog({
   title,
   message,
-  eyebrow = "Confirm action",
+  eyebrow = "确认操作",
   confirmLabel = "确认",
   cancelLabel = "取消",
   danger = false,
@@ -744,7 +744,7 @@ function setSubmitting(isSubmitting) {
   els.downloadForm.inert = isSubmitting;
   els.downloadForm.setAttribute("aria-busy", String(isSubmitting));
   KDComponents.setBusyState(els.submitTaskBtn, isSubmitting);
-  els.submitTaskBtn.textContent = isSubmitting ? "提交中..." : "开始下载";
+  els.submitTaskBtn.textContent = isSubmitting ? "提交中…" : "开始下载";
 }
 
 function formatStartOutcome(value, duplicate) {
@@ -754,7 +754,9 @@ function formatStartOutcome(value, duplicate) {
     const duplicates = Number(folder[3] || 0);
     return `目录解析完成：加入 ${folder[1]} 个文件${filtered ? `，过滤 ${filtered} 个` : ""}${duplicates ? `，复用 ${duplicates} 个续传任务` : ""}`;
   }
-  return duplicate ? "已复用原记录并检查更新" : `已创建：${value}`;
+  if (duplicate) return "已复用原记录并检查更新";
+  const task = /^OK\s+(\d+)$/.exec(value.trim());
+  return task ? `已创建任务 #${task[1]}` : "任务已创建";
 }
 
 function buildStartBody(link, sharedBody) {
@@ -1073,12 +1075,13 @@ async function clearDone() {
     return;
   }
   try {
-    const text = await requestText("/tasks/clear-done", { method: "POST" });
+    const result = await requestText("/tasks/clear-done", { method: "POST" });
     taskSelectionSerial++;
     taskSelectionLoading = false;
     resetTaskSelectionSnapshot();
     syncSelectionControls();
-    showToast(text.replace("OK", "已清理"));
+    const cleared = /^OK\s+(\d+)$/.exec(result.trim());
+    showToast(cleared ? `已清除 ${cleared[1]} 条已完成任务记录` : "已清除已完成任务记录");
     await loadTasks({ force: true });
   } catch (error) {
     showToast(`清理失败：${error.message}`, "error");
