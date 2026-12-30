@@ -54,6 +54,8 @@ The first cursor is zero. An empty records array is a pull-only request. Generat
 
 Both directions allow up to 768 envelopes and 394240 UTF-8 bytes per complete JSON body (384 KiB plus 1 KiB for framing). Bound pages by both limits. The client verifies every envelope before committing the page and its cursor. It may replay requests. Never replace existing ciphertext, return plaintext or expose a delete endpoint.
 
+The D1 implementation validates the request before opening a batch. An upload checks the epoch and the pre-write tip inside the insert statement, then reads the peer page and resulting tip in the same transaction. An interrupted batch rolls back as a unit. A retry can reuse the previous cursor and sender.
+
 ### Reconciling populated stores
 
 1. `{"op":"summary", ...}` returns `tip` and `hashes`. Group IDs by the first two hex characters. For each nonempty group, sort the 64-character IDs in ASCII order, concatenate without separators and compute SHA-256 over the ASCII string. Map each prefix to the lowercase hex digest. Cache results by vault and recompute only groups with newer inserts. A slow reader must never overwrite a newer cache entry.
@@ -69,7 +71,7 @@ The v3 transport retains the encrypted record format, key derivation and existin
 | 400 | Invalid batch, envelope, cursor or limit |
 | 401 or 403 | Missing, invalid or revoked device token |
 | 404 | Unsupported path or method |
-| 409 | Epoch or key ID mismatch |
+| 409 | Epoch or key ID mismatch, future cursor or tip, or missing snapshot identity |
 | 503 | Temporary storage or service failure |
 
 For compatibility testing, see [the protocol tests](https://github.com/truewayd/KDownloader/blob/main/tests/historySync.test.mjs). Cover empty pulls, retries with a new nonce for an existing ID, concurrent inserts, pagination, vault isolation and revoked tokens.
