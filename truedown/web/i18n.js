@@ -41,8 +41,12 @@
           const index = part.slice(1, -1);
           indices.push(index);
           // Bound count captures so a classifier cannot swallow the preceding sentence.
-          return output.includes('{' + index + ':') || /^ (个|项|次|块|秒|分钟|小时)/.test(parts[position + 1])
-            ? '(\\d+(?:\\.\\d+)?)' : '(.*?)';
+          const suffix = parts[position + 1];
+          if (output.includes('{' + index + ':') || /^ (个|项|次|块|秒|分钟|小时)/.test(suffix)) {
+            return '(\\d+(?:\\.\\d+)?)';
+          }
+          // A sentence-ending slot may contain version dots, but never another sentence.
+          return suffix.startsWith('。') ? '([^。]*?)' : '(.*?)';
         }
         return part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       }).join('');

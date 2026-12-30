@@ -25,7 +25,7 @@ test('all static HTML UI text has an English message',()=>{
     if (!/[\u4e00-\u9fff]/.test(value)) continue;
     assert.doesNotMatch(context.TrueDownI18n.t(value, true), /[\u4e00-\u9fff]/, `${name} ${attribute}: ${value}`);
   }
-  for(const match of source.matchAll(/>([^<>]*[\u4e00-\u9fff][^<>]*)</g)) {
+  for(const match of source.matchAll(/>([^<>]*[\u4e00-\u9fff。；，、？！：][^<>]*)</g)) {
    const value=match[1].trim();if(value==='简体中文')continue;
    assert.ok(context.TrueDownEnglish[value],`${name}: ${value}`);
   }
@@ -74,6 +74,14 @@ test('separate quantities, fractional ETA, nested fragments and literal archive 
 });
 test('composed status sentences do not get swallowed by template placeholders',()=>{
  const {api}=runtime('en');
+ assert.equal(api.t('已安装 NEXT v3.1.1。 TrueDown 推荐 v3.1.1。',true),
+   'NEXT v3.1.1 installed. TrueDown recommends v3.1.1.');
+ assert.equal(api.t('已安装 NEXT v3.0.2。TrueDown 推荐使用 NEXT v3.1.1。已暂停自动安装 v3.1.1，可手动恢复推荐版本。',true),
+   'NEXT v3.0.2 installed. TrueDown recommends NEXT v3.1.1. Automatic installation of v3.1.1 is paused. You can install the recommended version manually.');
+ assert.equal(api.t('已准备 NEXT v3.1.1。队列空闲后自动切换。',true),
+   'Ready: NEXT v3.1.1. Switches automatically when the queue is idle.');
+ assert.equal(api.t('当前已是最新版本。上次检查：Dec 30, 2026。',true),
+   'Already up to date. Last checked: Dec 30, 2026.');
  const status='当前使用随包提供的稳定内核 v1.37.0。 已安装 NEXT v3.0.8。跟随 TrueDown 推荐版本更新。 本次 TrueDown 推荐 v3.0.8。';
  assert.equal(api.t(status,true),'Using the bundled stable engine v1.37.0. NEXT v3.0.8 installed. Automatic updates use the recommended version. TrueDown recommends v3.0.8.');
  assert.equal(api.t('当前使用 NEXT v3.0.8。 尚未安装 NEXT。',true),'Using NEXT v3.0.8. NEXT is not installed.');
