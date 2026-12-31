@@ -12,12 +12,19 @@ on:
       - ".github/workflows/test-native-desktop.yml"
   workflow_dispatch:
   workflow_call:
+    inputs:
+      runner:
+        type: string
+        default: ""
+      commit:
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 concurrency:
-  group: native-desktop-${{ github.workflow }}-${{ github.ref }}
+  group: native-desktop-${{ github.workflow }}-${{ inputs.runner && github.run_id || github.ref }}-${{ inputs.runner || 'all' }}
   cancel-in-progress: true
 
 jobs:
@@ -25,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-24.04, macos-15]
+        os: ${{ fromJSON(inputs.runner && format('["{0}"]', inputs.runner) || '["windows-latest","ubuntu-24.04","macos-15"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
@@ -35,6 +42,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit || github.sha }}
           persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:

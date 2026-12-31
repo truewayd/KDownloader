@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - ".github/workflows/publish-truedown.yml"
+      - ".github/workflows/truedown-publish-platform.yml"
       - "changelog/truedown/**"
       - "tools/read-latest-changelog.ps1"
       - "tools/prepare-media-oracle.ps1"
@@ -20,6 +21,16 @@ on:
       - ".gitattributes"
       - ".github/workflows/test-native-desktop.yml"
   workflow_dispatch:
+    inputs:
+      build:
+        description: "Existing build number to complete (blank for the current commit)"
+        type: string
+        required: false
+      platform:
+        description: "Build missing packages for"
+        type: choice
+        default: all
+        options: [all, windows-amd64, linux, linux-amd64, linux-arm64, macos-arm64]
 
 permissions:
   contents: read
@@ -28,20 +39,26 @@ env:
   RUSTUP_TOOLCHAIN: 1.98.1
 
 concurrency:
-  group: publish-truedown
-  cancel-in-progress: false
+  # Historical backfills do not take the new-build numbering lock.
+  group: publish-truedown${{ inputs.build && format('-backfill-{0}-{1}', inputs.build, inputs.platform) || '' }}
+  queue: max
 
 jobs:
   release-number:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       build_number: ${{ steps.number.outputs.build_number }}
+      commit: ${{ steps.number.outputs.commit }}
+      release_id: ${{ steps.number.outputs.release_id }}
+      platforms: ${{ steps.number.outputs.platforms }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -49,17 +66,25 @@ jobs:
           package-manager-cache: false
       - name: Test release numbering
         run: node --test tests/releaseNumber.test.mjs
-      - name: Select next unpublished build number
+      - name: Resolve build, source and missing platforms
         id: number
         env:
+          REQUESTED_BUILD: ${{ inputs.build }}
+          REQUESTED_PLATFORM: ${{ inputs.platform }}
           GH_TOKEN: ${{ github.token }}
         run: node truedown/tools/release-number.mjs resolve
+      - name: Require a source commit from main
+        env:
+          SOURCE_COMMIT: ${{ steps.number.outputs.commit }}
+        run: git merge-base --is-ancestor "$SOURCE_COMMIT" "$GITHUB_SHA"
 
   build-windows:
     needs: [release-number]
+    if: contains(fromJSON(needs.release-number.outputs.platforms), 'windows-amd64')
     runs-on: windows-latest
     timeout-minutes: 90
     env:
+      SOURCE_COMMIT: ${{ needs.release-number.outputs.commit }}
       BUILD_NUMBER: ${{ needs.release-number.outputs.build_number }}
       RELEASE_TAG: truedown-build-${{ needs.release-number.outputs.build_number }}
       ARTIFACT_NAME: TrueDown-build-${{ needs.release-number.outputs.build_number }}.zip
@@ -72,6 +97,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.release-number.outputs.commit }}
           persist-credentials: false
 
       - name: Test release workflow safety
@@ -120,18 +146,18 @@ jobs:
         run: ./truedown/tools/test-next-engine.ps1
 
       - name: Build TrueDown
-        run: ./truedown/build.ps1 -OutputDirectory dist/TrueDown -Version $env:RELEASE_TAG -BuildNumber $env:BUILD_NUMBER -Commit ${{ github.sha }}
+        run: ./truedown/build.ps1 -OutputDirectory dist/TrueDown -Version $env:RELEASE_TAG -BuildNumber $env:BUILD_NUMBER -Commit $env:SOURCE_COMMIT
 
       - name: Accept packaged native startup and CLI
         env:
           TRUEDOWN_BUILD_NUMBER: ${{ needs.release-number.outputs.build_number }}
-          TRUEDOWN_COMMIT: ${{ github.sha }}
+          TRUEDOWN_COMMIT: ${{ needs.release-number.outputs.commit }}
         run: node truedown/desktop/tests/package-smoke.mjs truedown/dist/TrueDown/TrueDown.exe
 
       - name: Accept Windows installer lifecycle
         env:
           TRUEDOWN_BUILD_NUMBER: ${{ needs.release-number.outputs.build_number }}
-          TRUEDOWN_COMMIT: ${{ github.sha }}
+          TRUEDOWN_COMMIT: ${{ needs.release-number.outputs.commit }}
         run: ./truedown/tools/test-windows-installer.ps1 -Installer "truedown/dist/TrueDown-build-$env:BUILD_NUMBER-windows-amd64-setup.exe" -PackageDirectory truedown/dist/TrueDown
 
       - name: Create legacy-compatible automatic update archive
@@ -184,32 +210,31 @@ jobs:
             truedown-update-${{ needs.release-number.outputs.build_number }}.json
           if-no-files-found: error
 
-  build-unix:
+  build-linux-amd64:
     needs: [release-number]
+    if: contains(fromJSON(needs.release-number.outputs.platforms), 'linux-amd64')
     strategy:
-      fail-fast: false
       matrix:
         include:
           - { os: linux, arch: amd64, runner: ubuntu-24.04, asset_os: linux, archive: tar.gz }
-          - { os: linux, arch: arm64, runner: ubuntu-24.04-arm, asset_os: linux, archive: tar.gz }
-          - { os: darwin, arch: arm64, runner: macos-15, asset_os: macos, archive: zip }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
-    defaults:
+    defaults: &unix-defaults
       run:
         shell: bash
-    env:
+    env: &unix-env
       RELEASE_TAG: truedown-build-${{ needs.release-number.outputs.build_number }}
       TRUEDOWN_VERSION: truedown-build-${{ needs.release-number.outputs.build_number }}
       TRUEDOWN_BUILD_NUMBER: ${{ needs.release-number.outputs.build_number }}
-      TRUEDOWN_COMMIT: ${{ github.sha }}
+      TRUEDOWN_COMMIT: ${{ needs.release-number.outputs.commit }}
       UNIX_ARTIFACT: TrueDown-build-${{ needs.release-number.outputs.build_number }}-${{ matrix.asset_os }}-${{ matrix.arch }}.${{ matrix.archive }}
       PACKAGE_DIRECTORY: truedown/dist/TrueDown-${{ matrix.os }}-${{ matrix.arch }}
 
-    steps:
+    steps: &unix-steps
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.release-number.outputs.commit }}
           persist-credentials: false
 
       - name: Set up Go
@@ -313,125 +338,96 @@ jobs:
           path: ${{ env.UNIX_ARTIFACT }}
           if-no-files-found: error
 
-  native-acceptance:
-    uses: ./.github/workflows/test-native-desktop.yml
+  build-linux-arm64:
+    needs: [release-number]
+    if: contains(fromJSON(needs.release-number.outputs.platforms), 'linux-arm64')
+    strategy:
+      matrix:
+        include:
+          - { os: linux, arch: arm64, runner: ubuntu-24.04-arm, asset_os: linux, archive: tar.gz }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    defaults: *unix-defaults
+    env: *unix-env
+    steps: *unix-steps
 
-  publish-release:
-    needs: [release-number, build-windows, build-unix, native-acceptance]
-    runs-on: ubuntu-24.04
-    # The anonymous API quota for a shared runner IP can take an hour to reset.
-    timeout-minutes: 75
+  build-macos-arm64:
+    needs: [release-number]
+    if: contains(fromJSON(needs.release-number.outputs.platforms), 'macos-arm64')
+    strategy:
+      matrix:
+        include:
+          - { os: darwin, arch: arm64, runner: macos-15, asset_os: macos, archive: zip }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    defaults: *unix-defaults
+    env: *unix-env
+    steps: *unix-steps
+
+  native-windows:
+    needs: [release-number]
+    if: contains(fromJSON(needs.release-number.outputs.platforms), 'windows-amd64')
+    uses: ./.github/workflows/test-native-desktop.yml
+    with:
+      runner: windows-latest
+      commit: ${{ needs.release-number.outputs.commit }}
+
+  native-linux:
+    needs: [release-number]
+    if: contains(fromJSON(needs.release-number.outputs.platforms), 'linux-amd64') || contains(fromJSON(needs.release-number.outputs.platforms), 'linux-arm64')
+    uses: ./.github/workflows/test-native-desktop.yml
+    with:
+      runner: ubuntu-24.04
+      commit: ${{ needs.release-number.outputs.commit }}
+
+  native-macos:
+    needs: [release-number]
+    if: contains(fromJSON(needs.release-number.outputs.platforms), 'macos-arm64')
+    uses: ./.github/workflows/test-native-desktop.yml
+    with:
+      runner: macos-15
+      commit: ${{ needs.release-number.outputs.commit }}
+
+  publish-windows-amd64:
+    needs: [release-number, build-windows, native-windows]
     permissions:
       contents: write
-    env:
-      BUILD_NUMBER: ${{ needs.release-number.outputs.build_number }}
-      RELEASE_TAG: truedown-build-${{ needs.release-number.outputs.build_number }}
-      ARTIFACT_NAME: TrueDown-build-${{ needs.release-number.outputs.build_number }}.zip
-      UPDATE_MANIFEST: truedown-update-${{ needs.release-number.outputs.build_number }}.json
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+    uses: ./.github/workflows/truedown-publish-platform.yml
+    with:
+      platform: windows-amd64
+      build: ${{ needs.release-number.outputs.build_number }}
+      commit: ${{ needs.release-number.outputs.commit }}
+      release_id: ${{ needs.release-number.outputs.release_id }}
 
-      - name: Download release artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: TrueDown-${{ env.RELEASE_TAG }}-*
-          path: release-assets
-          merge-multiple: true
+  publish-linux-amd64:
+    needs: [release-number, build-linux-amd64, native-linux]
+    permissions:
+      contents: write
+    uses: ./.github/workflows/truedown-publish-platform.yml
+    with:
+      platform: linux-amd64
+      build: ${{ needs.release-number.outputs.build_number }}
+      commit: ${{ needs.release-number.outputs.commit }}
+      release_id: ${{ needs.release-number.outputs.release_id }}
 
-      - name: Validate complete release asset set
-        run: python3 truedown/tools/validate_release.py release-assets --build "$BUILD_NUMBER"
+  publish-linux-arm64:
+    needs: [release-number, build-linux-arm64, native-linux]
+    permissions:
+      contents: write
+    uses: ./.github/workflows/truedown-publish-platform.yml
+    with:
+      platform: linux-arm64
+      build: ${{ needs.release-number.outputs.build_number }}
+      commit: ${{ needs.release-number.outputs.commit }}
+      release_id: ${{ needs.release-number.outputs.release_id }}
 
-      - name: Select release notes
-        shell: pwsh
-        run: |
-          ./tools/read-latest-changelog.ps1 -Product TrueDown -OutputFile release-notes.md
-          $installer = "TrueDown-build-$env:BUILD_NUMBER-windows-amd64-setup.exe"
-          $download = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:RELEASE_TAG/$installer"
-          $notes = [System.IO.File]::ReadAllText("release-notes.md")
-          [System.IO.File]::WriteAllText("release-notes.md", "[Windows installer ($installer)]($download)`n`nWindows updates use the installer. The compatibility ZIP and schema-2 manifest let older clients migrate automatically; after migration, all updates use the installer.`n`n$notes")
-
-      - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22
-          package-manager-cache: false
-
-      - name: Guard release identity and discard incomplete draft
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node truedown/tools/release-number.mjs prepare "$BUILD_NUMBER" "$GITHUB_SHA"
-
-      - name: Upload draft GitHub Release
-        id: draft-release
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
-        with:
-          tag_name: ${{ env.RELEASE_TAG }}
-          name: TrueDown ${{ env.RELEASE_TAG }}
-          target_commitish: ${{ github.sha }}
-          generate_release_notes: false
-          body_path: release-notes.md
-          fail_on_unmatched_files: true
-          draft: true
-          files: |
-            release-assets/*
-
-      - name: Publish only after uploaded assets are complete
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_ID: ${{ steps.draft-release.outputs.id }}
-        run: |
-          python3 -m unittest discover -s truedown/tools -p test_validate_release_assets.py
-          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?per_page=100" \
-            | python3 truedown/tools/validate_release_assets.py release-assets
-          gh release edit "$RELEASE_TAG" --draft=false
-
-      - name: Verify updater-visible release metadata
-        shell: bash
-        env:
-          RELEASE_ID: ${{ steps.draft-release.outputs.id }}
-        run: |
-          for attempt in $(seq 1 12); do
-            if curl --fail --silent --show-error --max-time 30 \
-              --dump-header public-headers.txt \
-              --max-filesize 4194304 -o public-releases.json \
-              -H 'Accept: application/vnd.github+json, application/octet-stream;q=0.9' \
-              -H 'User-Agent: TrueDown/release-validation' \
-              "https://api.github.com/repos/$GITHUB_REPOSITORY/releases?per_page=50" \
-              && curl --fail --silent --show-error --max-time 30 \
-              --dump-header public-headers.txt \
-              --max-filesize 4194304 -o public-assets.json \
-              -H 'Accept: application/vnd.github+json, application/octet-stream;q=0.9' \
-              -H 'User-Agent: TrueDown/release-validation' \
-              "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?per_page=100" \
-              && python3 truedown/tools/validate_release_assets.py release-assets \
-              --release-tag "$RELEASE_TAG" --release-id "$RELEASE_ID" \
-              --asset-metadata public-assets.json < public-releases.json; then
-              exit 0
-            fi
-            if [ "$attempt" = 12 ]; then break; fi
-            delay=10
-            # Honor the anonymous endpoint's limits while checking the same
-            # release list and assets that an installed updater can access.
-            header() { awk -v name="$1:" 'tolower($1) == name {gsub(/\r/,"",$2); value=$2} END {print value}' public-headers.txt; }
-            status=$(awk '/^HTTP\// {code=$2} END {print code}' public-headers.txt)
-            if [[ "$status" == 403 || "$status" == 429 ]]; then
-              retry=$(header retry-after)
-              reset=$(header x-ratelimit-reset)
-              if [[ "$retry" =~ ^[0-9]{1,5}$ ]]; then
-                delay=$((10#$retry + 1))
-              elif [[ "$(header x-ratelimit-remaining)" == 0 && "$reset" =~ ^[0-9]{10}$ ]]; then
-                delay=$((10#$reset - $(date +%s) + 2))
-              else
-                delay=60
-              fi
-              (( delay >= 10 )) || delay=10
-              (( delay <= 3605 )) || delay=3605
-            fi
-            echo "Public release metadata check will retry in ${delay}s (HTTP ${status:-unknown})."
-            sleep "$delay"
-          done
-          echo "Published release is not yet visible with complete assets to the updater" >&2
-          exit 1
+  publish-macos-arm64:
+    needs: [release-number, build-macos-arm64, native-macos]
+    permissions:
+      contents: write
+    uses: ./.github/workflows/truedown-publish-platform.yml
+    with:
+      platform: macos-arm64
+      build: ${{ needs.release-number.outputs.build_number }}
+      commit: ${{ needs.release-number.outputs.commit }}
+      release_id: ${{ needs.release-number.outputs.release_id }}

@@ -130,11 +130,14 @@ test("release workflows use dated, product-specific changelogs", async () => {
   }
 
   assert.match(kDownloader, /-Product KDownloader -OutputFile release-notes\.md/);
-  assert.match(trueDown, /-Product TrueDown -OutputFile release-notes\.md/);
+  const publisher = await read(".github/workflows/truedown-publish-platform.yml");
+  assert.match(publisher, /-Product TrueDown -OutputFile release-notes\.md/);
   assert.match(kDownloader, /body_path:\s*release-notes\.md/);
-  assert.match(trueDown, /body_path:\s*release-notes\.md/);
+  const writer = await read("truedown/tools/publish-platform.mjs");
+  assert.match(writer, /readFile\("release-notes\.md"/);
+  assert.match(writer, /body: notes/);
   assert.match(kDownloader, /generate_release_notes:\s*false/);
-  assert.match(trueDown, /generate_release_notes:\s*false/);
+  assert.match(writer, /generate_release_notes:\s*false/);
   assert.match(selectorSource, /ValidateSet\("KDownloader", "TrueDown"\)/);
   assert.match(selectorSource, /Sort-Object Name -Descending/);
   assert.match(changelogGuide, /Changes affecting both products require one product-specific note in each directory/);
@@ -335,8 +338,8 @@ test("release workflows pin actions and bind releases to the tested commit", asy
     const references = actionReferences(workflow);
     assert.ok(references.length > 0, "workflow must use at least one action");
     for (const { reference, version } of references) {
-      if (reference === "./.github/workflows/test-native-desktop.yml") {
-        const native = await read(".github/workflows/test-native-desktop.yml");
+      if (["./.github/workflows/test-native-desktop.yml", "./.github/workflows/truedown-publish-platform.yml"].includes(reference)) {
+        const native = await read(reference);
         assert.match(native, /workflow_call:/);
         for (const action of actionReferences(native)) {
           assert.match(action.reference, /^[\w.-]+\/[\w.-]+@[a-f0-9]{40}$/);
@@ -347,7 +350,7 @@ test("release workflows pin actions and bind releases to the tested commit", asy
       assert.match(version || "", /^v\d+(?:\.\d+){1,2}$/, `${reference} must document its release version`);
     }
     assert.match(workflow, /persist-credentials:\s*false/);
-    assert.match(workflow, /target_commitish:\s*\$\{\{ github\.sha \}\}/);
+    if (workflow === kDownloader) assert.match(workflow, /target_commitish:\s*\$\{\{ github\.sha \}\}/);
     assert.match(workflow, /timeout-minutes:\s*\d+/);
   }
 
@@ -378,7 +381,7 @@ test("TrueDown Windows distribution includes an installer and keeps updater comp
   assert.ok(updater > workflow.indexOf("Create update manifest") && updater < workflow.indexOf("Upload build artifact"));
   assert.match(workflow, /TRUEDOWN_TEST_RELEASE_UPDATE: "1"\s+run: go test \.\/internal\/systemupdate -run '\^TestWindowsReleaseInstallerUpdate\$' -count=1/);
   assert.match(workflow, /Copy-Item -LiteralPath "truedown\/dist\/TrueDown-build-\$env:BUILD_NUMBER-windows-amd64-setup\.exe" -Destination \./);
-  assert.match(workflow, /release-assets\/\*/);
+  assert.match(await read("truedown/tools/publish-platform.mjs"), /target_commitish: commit/);
   assert.doesNotMatch(workflow, /installer-bridge\.json|\$bridge\.build/);
   assert.match(workflow, /Every release must bridge those clients/);
   assert.match(acceptance, /RUNNER_ENVIRONMENT -ne "github-hosted"/);
@@ -387,16 +390,18 @@ test("TrueDown Windows distribution includes an installer and keeps updater comp
   assert.match(acceptance, /uninstall\.exe/);
 });
 
-test("TrueDown publishes all native packages only after every build succeeds", async () => {
+test("TrueDown publishes independently after the matching build and native checks", async () => {
   const workflow = await read(".github/workflows/publish-truedown.yml");
-  const windows = workflow.split("  build-windows:")[1].split("  build-unix:")[0];
-  const unix = workflow.split("  build-unix:")[1].split("  publish-release:")[0];
-  const publish = workflow.split("  publish-release:")[1];
+  const windows = workflow.split("  build-windows:")[1].split("  build-linux-amd64:")[0];
+  const unix = workflow.split("  build-linux-amd64:")[1].split("  native-windows:")[0];
+  const publish = await read(".github/workflows/truedown-publish-platform.yml");
   assert.match(windows, /runs-on: windows-latest/);
   assert.match(workflow, /ARTIFACT_NAME: TrueDown-build-\$\{\{ needs\.release-number\.outputs\.build_number \}\}\.zip/);
   assert.doesNotMatch(workflow, /github\.run_number/);
-  assert.match(workflow, /group: publish-truedown\r?\n/);
-  assert.match(workflow, /cancel-in-progress: false/);
+  assert.match(workflow, /group: publish-truedown/);
+  assert.match(workflow, /git merge-base --is-ancestor "\$SOURCE_COMMIT" "\$GITHUB_SHA"/);
+  assert.match(workflow, /REQUESTED_BUILD: \$\{\{ inputs\.build \}\}/);
+  assert.match(workflow, /REQUESTED_PLATFORM: \$\{\{ inputs\.platform \}\}/);
   assert.match(workflow, /run: node truedown\/tools\/release-number\.mjs resolve/);
   assert.match(windows, /needs: \[release-number\]/);
   assert.match(unix, /needs: \[release-number\]/);
@@ -415,7 +420,7 @@ test("TrueDown publishes all native packages only after every build succeeds", a
   assert.match(unix, /runs-on: \$\{\{ matrix\.runner \}\}/);
   assert.match(unix, /TRUEDOWN_VERSION: truedown-build-\$\{\{ needs\.release-number\.outputs\.build_number \}\}/);
   assert.match(unix, /TRUEDOWN_BUILD_NUMBER: \$\{\{ needs\.release-number\.outputs\.build_number \}\}/);
-  assert.match(unix, /TRUEDOWN_COMMIT: \$\{\{ github\.sha \}\}/);
+  assert.match(unix, /TRUEDOWN_COMMIT: \$\{\{ needs\.release-number\.outputs\.commit \}\}/);
   assert.match(unix, /TRUEDOWN_INTEGRATION: "1"/);
   assert.match(unix, /bash truedown\/build-unix\.sh/);
   assert.match(unix, /bash truedown\/tools\/smoke-linux\.sh/);
@@ -429,18 +434,27 @@ test("TrueDown publishes all native packages only after every build succeeds", a
   assert.match(windows, /package-smoke\.mjs/);
   assert.match(unix, /package-smoke\.mjs/);
   assert.match(unix, /codesign --verify --deep --strict/);
-  assert.match(publish, /needs: \[release-number, build-windows, build-unix, native-acceptance\]/);
-  assert.ok(publish.indexOf('release-number.mjs prepare') < publish.indexOf('action-gh-release'));
-  assert.doesNotMatch(publish, /always\(\)|continue-on-error/);
-  assert.match(publish, /pattern: TrueDown-\$\{\{ env\.RELEASE_TAG \}\}-\*/);
-  assert.match(publish, /merge-multiple: true/);
-  assert.match(publish, /python3 truedown\/tools\/validate_release\.py release-assets --build/);
-  assert.ok(publish.indexOf("validate_release.py") < publish.indexOf("action-gh-release"));
-  assert.match(publish, /fail_on_unmatched_files: true/);
-  assert.match(publish, /draft: true/);
-  assert.match(publish, /releases\/\$RELEASE_ID\/assets\?per_page=100/);
-  assert.ok(publish.indexOf("validate_release_assets.py release-assets") < publish.indexOf('--draft=false'));
-  assert.ok(publish.indexOf('--draft=false') < publish.indexOf('Verify updater-visible release metadata'));
+  for (const platform of ["windows-amd64", "linux-amd64", "linux-arm64", "macos-arm64"]) {
+    const os = platform.split("-")[0];
+    const job = workflow.split("  publish-" + platform + ":")[1].split(/\r?\n  [a-z-]+[0-9]*:/)[0];
+    const build = os === "windows" ? "windows" : platform;
+    assert.ok(job.includes("needs: [release-number, build-" + build + ", native-" + os + "]"));
+    assert.ok(job.includes("platform: " + platform));
+    assert.ok(job.includes("uses: ./.github/workflows/truedown-publish-platform.yml"));
+    assert.match(job, /commit: \$\{\{ needs\.release-number\.outputs\.commit \}\}/);
+    assert.match(job, /release_id: \$\{\{ needs\.release-number\.outputs\.release_id \}\}/);
+    assert.ok(workflow.includes("contains(fromJSON(needs.release-number.outputs.platforms), '" + platform + "')"));
+  }
+  for (const build of [windows,unix]) assert.match(build, /ref: \$\{\{ needs\.release-number\.outputs\.commit \}\}/);
+  const native = await read(".github/workflows/test-native-desktop.yml");
+  assert.match(native, /ref: \$\{\{ inputs\.commit \|\| github\.sha \}\}/);
+  assert.match(native, /fromJSON\(inputs\.runner/);
+  assert.match(publish, /group: truedown-release-assets-\$\{\{ inputs\.build \}\}\s+queue: max/);
+  assert.doesNotMatch(publish, /always\(\)|continue-on-error|merge-multiple|--clobber/);
+  assert.match(publish, /name: TrueDown-truedown-build-\$\{\{ inputs.build \}\}-\$\{\{ inputs.platform \}\}/);
+  assert.match(publish, /validate_release\.py release-assets --build "\$BUILD_NUMBER" --platform "\$PLATFORM"/);
+  assert.ok(publish.indexOf("validate_release.py") < publish.indexOf("node truedown/tools/publish-platform.mjs"));
+  assert.match(publish, /verify:\s+needs: attach/);
   assert.match(publish, /releases\?per_page=50/);
   const publicCheck = publish.split('name: Verify updater-visible release metadata')[1];
   assert.doesNotMatch(publicCheck, /GH_TOKEN|Authorization|gh api/);
@@ -453,7 +467,7 @@ test("TrueDown publishes all native packages only after every build succeeds", a
   assert.match(publicCheck, /--asset-metadata public-assets.json/);
   assert.match(publicCheck, /releases\/\$RELEASE_ID\/assets\?per_page=100/);
   assert.doesNotMatch(workflow, /macos-15-intel|macos-amd64|os: darwin, arch: amd64/);
-  assert.match(publish, /files: \|\r?\n\s+release-assets\/\*/);
+  assert.match(publicCheck, /--receipt "\$RECEIPT"/);
 });
 
 test("cross-platform validation builds and starts all packages on matching native runners", async () => {
