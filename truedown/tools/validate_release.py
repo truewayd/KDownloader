@@ -230,7 +230,7 @@ def windows_manifest(archive, build, files):
     }
 
 
-def validate_release(directory, build):
+def validate_release(directory, build, platform=None):
     require(0 < build <= 9999999999999, "Release build must be positive and bounded")
     windows_name = f"TrueDown-build-{build}.zip"
     manifest_name = f"truedown-update-{build}.json"
@@ -240,14 +240,22 @@ def validate_release(directory, build):
         for arch in (("amd64", "arm64") if system == "linux" else ("arm64",)):
             packages.append((f"TrueDown-build-{build}-{system}-{arch}.{extension}", system, arch))
     installer_manifest_name = f"truedown-installer-update-{build}.json"
-    expected = {name for name, _, _ in packages} | {installer_manifest_name, installer_name}
-    expected.add(manifest_name)
+    if platform:
+        packages = [item for item in packages if f"{item[1]}-{item[2]}" == platform]
+        require(len(packages) == 1, "Unsupported release platform")
+    expected = {name for name, _, _ in packages}
+    if windows_name in expected:
+        expected.update({installer_manifest_name, installer_name, manifest_name})
     require({item.name for item in directory.iterdir()} == expected,
             "Release must contain exactly the installer release set including legacy migration assets")
     for name in expected:
         asset = directory / name
         require(not asset.is_symlink() and asset.is_file() and asset.stat().st_size > 0,
                 f"Missing or invalid release asset: {name}")
+    if windows_name not in expected:
+        for name, system, arch in packages:
+            validate_package(directory / name, system, arch, build)
+        return
     installer = directory / installer_name
     require(installer.stat().st_size <= MAX_PACKAGE, "Oversized Windows installer")
     with installer.open("rb") as stream:
@@ -291,12 +299,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--build", type=int, required=True)
-    parser.add_argument("--package", choices=("windows", "linux", "macos"))
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--package", choices=("windows", "linux", "macos"))
+    scope.add_argument("--platform", choices=("windows-amd64", "linux-amd64", "linux-arm64", "macos-arm64"))
     parser.add_argument("--arch", choices=("amd64", "arm64"), default="amd64")
     args = parser.parse_args()
     if args.package:
         validate_package(args.directory, args.package, args.arch, args.build)
         print(f"Validated native package {args.directory.name}")
     else:
-        validate_release(args.directory, args.build)
-        print(f"Validated TrueDown build {args.build} installer release assets")
+        validate_release(args.directory, args.build, args.platform)
+        print(f"Validated TrueDown build {args.build} release assets ({args.platform or 'all'})")

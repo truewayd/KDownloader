@@ -7,6 +7,28 @@ from validate_release_assets import release_assets, validate_assets, validate_pu
 
 
 class UploadedAssetsTests(unittest.TestCase):
+    def test_platform_visibility_allows_other_platforms_and_historical_releases(self):
+        local = {"size": 7, "digest": "sha256:" + "b" * 64}
+        asset = dict(local, name="mac.zip", state="uploaded")
+        release = {"tag_name": "truedown-build-48", "id": 48, "draft": False,
+                   "prerelease": True, "assets": [asset]}
+        newer = dict(release, id=49, tag_name="truedown-build-49", prerelease=False)
+
+        def verify(assets, **options):
+            return validate_public(None, [release, newer], release["tag_name"], 48,
+                                   assets, receipt={"mac.zip": local}, **options)
+
+        self.assertTrue(verify([asset, {"name": "linux.tar.gz"}], unix=True))
+        with self.assertRaises(ValueError):
+            verify([asset], historical=True)
+        release["prerelease"] = False
+        self.assertTrue(verify([asset], historical=True))
+        with self.assertRaisesRegex(ValueError, "highest stable"):
+            verify([asset])
+        for assets in [[], [asset, asset], [dict(asset, digest="wrong")], [dict(asset, state="starter")]]:
+            with self.assertRaises(ValueError):
+                verify(assets, unix=True)
+
     def test_public_release_selection(self):
         release = {"tag_name": "truedown-build-48", "draft": False, "prerelease": False, "assets": ["fixture"]}
         self.assertEqual(release_assets([release], "truedown-build-48"), ["fixture"])

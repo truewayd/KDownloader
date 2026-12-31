@@ -38,6 +38,24 @@ class ReleaseValidationTests(unittest.TestCase):
                                         "size": len(installer), "sha256": hashlib.sha256(installer).hexdigest()}}
         (self.root / "truedown-installer-update-42.json").write_text(json.dumps(installer_manifest))
 
+    def test_each_platform_validates_without_sibling_builds(self):
+        for (system, arch), (name, _) in self.packages.items():
+            with self.subTest(system=system, arch=arch), tempfile.TemporaryDirectory() as path:
+                target = Path(path)
+                (target / name).write_bytes((self.root / name).read_bytes())
+                platform = f"{system}-{arch}"
+                if system == "windows":
+                    with self.assertRaises(ValueError):
+                        validate_release(target, 42, platform)
+                    for item in [*self.root.glob("*.json"), *self.root.glob("*.exe")]:
+                        (target / item.name).write_bytes(item.read_bytes())
+                validate_release(target, 42, platform)
+                with self.assertRaises(ValueError):
+                    validate_release(target, 43, platform)
+                (target / "other.zip").write_bytes(b"unrelated")
+                with self.assertRaises(ValueError):
+                    validate_release(target, 42, platform)
+
     def make_package(self, system, arch):
         binary = bytearray(128)
         if system == "windows":
