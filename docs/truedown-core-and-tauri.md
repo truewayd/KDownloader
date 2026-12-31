@@ -190,15 +190,26 @@ new core finalizes pending state under its profile lock; the helper never rewrit
 settings after the healthy core begins serving requests. Updates restart hidden.
 Downloaded files, SQLite, configuration, bundled aria2 and NEXT stay outside the
 program replacement set. Native release scripts package all three components and
-their notices. Windows uses schema 3, retaining schema 2 for old native clients in every release; Linux retains its
+their notices. Windows uses schema 3, retaining schema 2 for old native clients in every stable release; Linux retains its
 architecture-specific tarball and macOS uses Tauri's standard application bundle.
 Windows distribution and automatic updates use a current-user NSIS setup executable; the ZIP
 remains available for one automatic migration from any supported old native build.
-Release publication depends on all four platform builds and seven assets
-(Windows setup/schema-3 JSON, two Linux archives and one macOS archive, plus compatibility ZIP/schema-2 JSON),
-installer lifecycle acceptance and native UI/recovery tests.
+Each target publishes after its own package and OS checks succeed. The first
+target creates the public release. Later targets append their files under the
+same tag. Linux and macOS downloads can appear first as a prerelease. Windows
+installer lifecycle and native recovery tests gate the setup, ZIP and both
+manifests together. Those four files enable stable update discovery.
+
+To complete an older release, open **Actions > Publish TrueDown > Run workflow**
+on `main`. Enter the numeric `build` (for example `156`) and choose
+`platform=macos-arm64` for Apple Silicon, or `all` for every missing target.
+The workflow checks out the tag's original commit, preserves the release
+notes and existing files, and skips complete targets. Leave the number blank
+for the current commit. For an interrupted upload, retry failed jobs in the
+original run to reuse the tested package.
+
 Each package must complete frontend startup using its own matching CLI
-and core before archiving. The aggregate validator checks all executable
+and core before archiving. The package validator checks all executable
 architectures, Unix permissions, native notices and Windows component hashes.
 macOS builds verify their signature and use Tauri's signing/notarization
 credentials when configured; the credential-free default is ad-hoc signing.

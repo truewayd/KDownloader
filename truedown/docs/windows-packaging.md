@@ -22,8 +22,9 @@ downloads. Portable users with explicit or portable profiles must continue to
 select that profile when launching the installed application. No automatic move
 of an arbitrary portable directory is attempted.
 
-`publish-truedown.yml` presents the setup link first. All seven release assets must
-pass validation before publication. A disposable hosted Windows runner installs
+`publish-truedown.yml` presents the setup link first. The setup, ZIP and both update
+manifests must pass validation before the release becomes stable. Linux and
+macOS packages can arrive independently. A disposable hosted Windows runner installs
 and reinstalls into a path containing spaces, compares installed payload hashes,
 runs native startup/CLI acceptance, and uninstalls while checking that unrelated
 data survives. Developer machines do not run this registration-changing test.
