@@ -509,6 +509,10 @@ fn main() {
         .expect("initialize TrueDown desktop");
     application.run(move |app, event| {
         #[cfg(windows)]
+        if let tauri::RunEvent::Exit = &event {
+            lifecycle::finish_windows(app);
+        }
+        #[cfg(windows)]
         if let tauri::RunEvent::WindowEvent {
             event: WindowEvent::Destroyed,
             ..

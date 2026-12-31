@@ -1,5 +1,6 @@
 param(
     [ValidateRange(1, 2147483647)][int]$ProcessId,
+    [switch]$EndFixtureSession,
     [switch]$VisibilityOnly,
     [switch]$Server
 )
@@ -103,6 +104,20 @@ public static class TrueDownNativeState {
     private static extern bool PtInRegion(IntPtr region, int x, int y);
     [DllImport("dwmapi.dll")]
     private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
+
+    public static void EndFixtureSession(uint processId) {
+        IntPtr window = IntPtr.Zero;
+        while ((window = FindWindowExW(IntPtr.Zero, window, "Tao Thread Event Target", null)) != IntPtr.Zero) {
+            uint owner;
+            GetWindowThreadProcessId(window, out owner);
+            if (owner != processId) continue;
+            // Target only this fixture. A successful exit destroys the receiver.
+            IntPtr result;
+            SendMessageTimeoutW(window, 0x0016, new UIntPtr(1), IntPtr.Zero, 2, 20000, out result);
+            return;
+        }
+        throw new InvalidOperationException("Missing fixture event target");
+    }
 
     private static int FrameHit(IntPtr window, POINT point) {
         var position = new IntPtr((point.x & 0xffff) | ((point.y & 0xffff) << 16));
@@ -223,7 +238,23 @@ public static class TrueDownNativeState {
 }
 '@
 
-if ($Server) {
+if ($EndFixtureSession) {
+    if ($ProcessId -lt 1) { throw 'ProcessId is required' }
+    $shell = Get-Process -Id $ProcessId
+    $coreId = (Get-CimInstance Win32_Process -Filter "ParentProcessId=$ProcessId AND Name='truedown-core.exe'").ProcessId
+    $core = Get-Process -Id $coreId
+    $engineId = (Get-CimInstance Win32_Process -Filter "ParentProcessId=$coreId AND Name='aria2c.exe'").ProcessId
+    $engine = Get-Process -Id $engineId
+    # Retain the process handles so exit timestamps survive PID reuse.
+    $null = $shell.Handle, $core.Handle, $engine.Handle
+    [TrueDownNativeState]::EndFixtureSession($ProcessId)
+    if (!$shell.WaitForExit(5000) -or !$core.WaitForExit(5000) -or !$engine.WaitForExit(5000)) {
+        throw 'Session end left a fixture process running'
+    }
+    if ($core.ExitTime -gt $shell.ExitTime -or $engine.ExitTime -gt $shell.ExitTime) {
+        throw 'Desktop exited before the owned core and engine'
+    }
+} elseif ($Server) {
     [Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
     [Console]::WriteLine('ready')
     while ($null -ne ($line = [Console]::ReadLine())) {

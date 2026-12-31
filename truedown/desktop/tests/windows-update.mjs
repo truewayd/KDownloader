@@ -80,10 +80,27 @@ for (const mode of process.argv[4] ? [process.argv[4]] : modes) {
   let browser;
   try {
     const initial = launch();
-    await until(async () => await build() === "1");
+    await until(async () => {
+      assert.equal(initial.exitCode, null, initial.diagnostics);
+      return await build() === "1";
+    });
     await request("/settings/updates", "POST", { autoUpdateTrueDown: false, autoUpdateNext: false });
-    await request("/system/exit", "POST");
-    await until(() => initial.exitCode !== null);
+    if (mode === "update") {
+      await request("/system/logs", "POST", { enabled: true });
+      await until(() => fetch(`http://127.0.0.1:${debugPort}/json/version`).then(response => response.ok, () => false));
+      const ended = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+        "-File", path.join(desktop, "tests/windows-native-state.ps1"), "-ProcessId", String(initial.pid),
+        "-EndFixtureSession"], { windowsHide: true, encoding: "utf8", timeout: 30000 });
+      assert.equal(ended.status, 0, ended.error?.message || ended.stderr);
+    } else {
+      await request("/system/exit", "POST");
+    }
+    await until(() => initial.exitCode !== null, 25000);
+    assert.equal(initial.exitCode, 0, initial.diagnostics);
+    if (mode === "update") {
+      assert.match(await fs.readFile(path.join(profile, "logs", "truedown.log"), "utf8"), /TrueDown stopped cleanly/);
+      console.log("session_end=ok core_shutdown=clean");
+    }
     const stateDirectory = path.join(profile, "state"), updates = path.join(stateDirectory, "updates");
     const targetBuild = mode === "health-rollback" ? 3 : 2;
     const stage = path.join(updates, `native-build-${targetBuild}-fixture`);
